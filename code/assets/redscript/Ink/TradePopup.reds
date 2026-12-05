@@ -113,11 +113,15 @@ public class MpTradePopup extends CustomPopup {
 
     protected cb func OnAttach() {
         super.OnAttach();
-        // The wheel scrolls the list under it. The same global hook the game's gallery uses.
-        this.RegisterToGlobalInputCallback(n"OnPostOnAxis", this, n"OnMpTrAxis");
         // The rails' drag: press, move, then the release CustomPopup already hooks. The game's own
         // colour wheel (glamdoc.script) drags exactly this way - OnPostOnPress, then OnPostOnRelative
         // for mouse_x/mouse_y read through GetScreenSpacePosition, then OnPostOnRelease.
+        //
+        // DO NOT MOVE THE WHEEL TO OnPostOnAxis. The mouse wheel arrives on OnPostOnRelative as the
+        // action mouse_wheel, so OnMpTrMove hands it to Wheel. The game's codex gallery
+        // (gallery.script) registers only OnPostOnRelative for its wheel paging. test.113 hooked the
+        // wheel on OnPostOnAxis and never saw one notch: zeldfep turned it over the panel on
+        // 2026-12-04 and the log held no wheel line at all.
         this.RegisterToGlobalInputCallback(n"OnPostOnPress", this, n"OnMpTrPress");
         this.RegisterToGlobalInputCallback(n"OnPostOnRelative", this, n"OnMpTrMove");
         this.ApplyBlur();
@@ -129,7 +133,6 @@ public class MpTradePopup extends CustomPopup {
     }
 
     protected cb func OnDetach() {
-        this.UnregisterFromGlobalInputCallback(n"OnPostOnAxis", this, n"OnMpTrAxis");
         this.UnregisterFromGlobalInputCallback(n"OnPostOnPress", this, n"OnMpTrPress");
         this.UnregisterFromGlobalInputCallback(n"OnPostOnRelative", this, n"OnMpTrMove");
         this.m_dragging = false;
@@ -454,6 +457,10 @@ public class MpTradePopup extends CustomPopup {
     }
 
     protected cb func OnMpTrMove(evt: ref<inkPointerEvent>) -> Bool {
+        // The wheel comes through here, not OnPostOnAxis (see OnAttach).
+        if evt.IsAction(n"mouse_wheel") {
+            return this.Wheel(evt);
+        }
         if !this.m_dragging || !(evt.IsAction(n"mouse_y") || evt.IsAction(n"mouse_x")) || !this.CanMap() {
             return false;
         }
@@ -480,8 +487,9 @@ public class MpTradePopup extends CustomPopup {
     // anywhere else on the panel, your list. Only the direction of a notch counts, so a mouse that
     // reports big notches moves no further than one that reports small ones (the launcher's
     // 600-a-notch lesson, the-settings-rail-s-wheel-does-not-work-on-zeldfep-s-v0-3-12).
-    protected cb func OnMpTrAxis(evt: ref<inkPointerEvent>) -> Bool {
-        if evt.IsHandled() || !evt.IsAction(n"mouse_wheel") || !IsDefined(this.m_owner) || this.m_dragging {
+    // Called from OnMpTrMove, which is where the wheel arrives.
+    private func Wheel(evt: ref<inkPointerEvent>) -> Bool {
+        if evt.IsHandled() || !IsDefined(this.m_owner) || this.m_dragging {
             return false;
         }
         let axis = evt.GetAxisData();
