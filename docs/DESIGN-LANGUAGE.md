@@ -333,10 +333,12 @@ those pages ask for and the code does not do yet.
 - **Two columns:** what you offer and what they offer. At real size there is no room for a third,
   so the inventory stays in the game's own screen; clicking one of your rows puts it in or takes it
   back, and a stack gets its own stepper. Cyberware and quest items are never listed.
-- **A list scrolls by the rail, the launcher's own.** No UP and DN buttons: the ladder above (*The
-  rail is a ladder*) at 4/3, without its step tabs, inside the bay - drag the arrow, press the
-  ladder, wheel two rungs a notch (zeldfep, 2026-11-11: *"it should act the same"*; `MpTrDrawRail`).
-  The arrow steps a row at a time, because a list shows whole rows.
+- **A list scrolls by the rail, the launcher's own.** No UP and DN buttons in the bay header: the
+  ladder above (*The rail is a ladder*) at 4/3, step tabs included, inside the bay - drag the arrow,
+  press the ladder, step a row with a tab, wheel two rungs a notch (zeldfep, 2026-11-11: *"it
+  should act the same"*; 2026-12-04, when the first cut left the tabs out: *"the up and down button
+  on the rail dont exist"*; `MpTrDrawRail`). The arrow steps a row at a time, because a list shows
+  whole rows.
 - **Say the rule where the decision is.** A line beside the panel says any change to either offer
   clears both confirmations.
 - **Colour says whose it is:** cyan for your side, red for theirs, gold for money.

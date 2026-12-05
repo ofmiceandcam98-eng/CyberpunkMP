@@ -424,6 +424,8 @@ public func MpTrIdHide() -> Int32 = 1
 public func MpTrIdCancel() -> Int32 = 2
 public func MpTrIdConfirm() -> Int32 = 3
 public func MpTrIdBlur() -> Int32 = 4            // the BLUR trial switch (MpTrUi.blur)
+public func MpTrIdStepUp() -> Int32 = 5          // 5, 6: the rail's up tab on your list, theirs
+public func MpTrIdStepDown() -> Int32 = 7        // 7, 8: the rail's down tab on your list, theirs
 public func MpTrIdMoney() -> Int32 = 10          // 10..15: -1000 -100 -1 +1 +100 +1000
 // 20..23 were UP and DN on each side, replaced by the rails (MpTrDrawRail) on 2026-11-11.
 public func MpTrIdRow() -> Int32 = 100
@@ -801,11 +803,14 @@ public func MpTrRow(c: ref<inkCanvas>, x: Float, y: Float, w: Float, index: Int3
 // zeldfep, 2026-11-11: "instead of the up and down buttons can we replace those with just a rail
 // in the window so scrolling works - check rail doc for launcher it should act the same". So this
 // is the launcher's Settings rail (docs/DESIGN-LANGUAGE.md, "The rail is a ladder"; the launcher's
-// railLadder and its drag/wheel handlers), at 4/3 the launcher's pixels and without its step tabs:
+// railLadder and its drag/wheel handlers), at 4/3 the launcher's pixels:
 // - a ladder of rungs on a spine, a numbered tick at each place you can scroll to, and the
 //   striped arrow that says where you are (striped hazard = position, the only stripe of its kind);
 // - the arrow is the handle: drag it and the list follows, so it stays under the cursor;
 // - a press on the bare ladder jumps there; the wheel over the rail moves two rungs a notch;
+// - a step tab above the ladder and one below move a place each, and dim at the end they point to
+//   (zeldfep, 2026-12-04, with the drag working in test.112: "the up and down button on the rail
+//   dont exist" - the first cut left the launcher's tabs out);
 // - the caps at each end are dim while there is room to move and solid at the end.
 // The one difference is forced by the list: it can only show whole rows, so the arrow steps from
 // place to place instead of gliding between them. The numbers are the row that will be at the top.
@@ -813,7 +818,7 @@ public func MpTrRailW() -> Float = 42.0
 
 public class MpTrRailMap {
     public let list: Int32;      // 0 your side, 1 theirs
-    // The rail's column, where a press picks up or jumps the arrow.
+    // The ladder's column between the step tabs, where a press picks up or jumps the arrow.
     public let x: Float;
     public let y: Float;
     public let w: Float;
@@ -870,6 +875,29 @@ public func MpTrRailArrow(c: ref<inkCanvas>, x: Float, cy: Float) -> Void {
     MpCsPolyFill(c, tx, ty, MpTrGold(), 1.0);
 }
 
+// A step tab: the launcher's rail-step at 4/3 - 28x24 with the top-right and bottom-left corners cut
+// 6, a 1px line on the surface, and an 8x4 caret in hazard drawn on the 45-degree grid. At the end
+// it points to it reads as present-and-refusing (the launcher's .45 and dim caret), not missing.
+public func MpTrRailStepW() -> Float = 37.33
+public func MpTrRailStepH() -> Float = 32.0
+
+public func MpTrRailStep(c: ref<inkCanvas>, x: Float, y: Float, up: Bool, enabled: Bool) -> Void {
+    let w = MpTrRailStepW();
+    let h = MpTrRailStepH();
+    let op = enabled ? 1.0 : 0.45;
+    let xs = MpCsCutXs(x, w, 8.0);
+    let ys = MpCsCutYs(y, h, 8.0);
+    MpCsPolyFill(c, xs, ys, MpTrPanelDeep(), op);
+    MpCsPolyEdge(c, xs, ys, 1.33, MpTrLine(), op);
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let tip = up ? cy - 2.67 : cy + 2.67;
+    let base = up ? cy + 2.67 : cy - 2.67;
+    let tx: array<Float> = [cx - 5.33, cx + 5.33, cx];
+    let ty: array<Float> = [base, base, tip];
+    MpCsPolyFill(c, tx, ty, enabled ? MpTrGold() : MpTrInkDim(), op);
+}
+
 // A caution cap: three hazard stripes at 45 degrees, the launcher's 24x5 at 4/3.
 public func MpTrRailCap(c: ref<inkCanvas>, x: Float, y: Float, op: Float) -> Void {
     let h = 6.67;
@@ -893,23 +921,27 @@ public func MpTrDrawRail(c: ref<inkCanvas>, x: Float, y: Float, h: Float, total:
     if last < 1 {
         return;
     }
+    // Top to bottom, as the launcher stacks them: cap, up tab, ladder, down tab, cap.
     let cap = 7.0;
     let gap = 8.0;
     let inset = 8.0;
-    let trackTop = y + cap + gap;
-    let trackH = h - 2.0 * (cap + gap);
+    let stepH = MpTrRailStepH();
+    let trackTop = y + cap + gap + stepH + gap;
+    let trackH = h - 2.0 * (cap + gap + stepH + gap);
     let span = trackH - 2.0 * inset;
     let y0 = trackTop + inset;
 
     let pitch = MinF(9.0, MaxF(3.0, Cast<Float>(FloorF(span / Cast<Float>(last)))));
     let rungs = FloorF(span / pitch);
 
+    // The column a press picks up or jumps the arrow in is the ladder alone: a press on a tab is
+    // the tab's, and must not start a drag.
     let rail = new MpTrRailMap();
     rail.list = list;
     rail.x = x;
-    rail.y = y;
+    rail.y = trackTop;
     rail.w = MpTrRailW();
-    rail.h = h;
+    rail.h = trackH;
     rail.ax = area.X;
     rail.ay = area.Y;
     rail.aw = area.Z;
@@ -954,6 +986,19 @@ public func MpTrDrawRail(c: ref<inkCanvas>, x: Float, y: Float, h: Float, total:
     let capX = x + (MpTrRailW() - 32.0) / 2.0;
     MpTrRailCap(c, capX, y, top == 0 ? 1.0 : 0.22);
     MpTrRailCap(c, capX, y + h - cap, top == last ? 1.0 : 0.22);
+
+    // The step tabs, a place each way. Only a tab with somewhere to go is a button.
+    let stepX = x + (MpTrRailW() - MpTrRailStepW()) / 2.0;
+    let upY = y + cap + gap;
+    let downY = y + h - cap - gap - stepH;
+    MpTrRailStep(c, stepX, upY, true, top > 0);
+    MpTrRailStep(c, stepX, downY, false, top < last);
+    if top > 0 {
+        hits.Add(MpTrIdStepUp() + list, stepX, upY, MpTrRailStepW(), stepH);
+    }
+    if top < last {
+        hits.Add(MpTrIdStepDown() + list, stepX, downY, MpTrRailStepW(), stepH);
+    }
 
     // The spine and its rungs.
     let sx = x + 12.0;

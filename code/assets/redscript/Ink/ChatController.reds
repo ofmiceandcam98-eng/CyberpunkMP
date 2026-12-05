@@ -770,6 +770,19 @@ public class ChatController extends inkHUDGameController {
             return;
         }
 
+        // A rail's step tab: that list a row up or down. Purely local, like the rail itself, and the
+        // render clamps it, so the tab at the end (which is not a button) could not overshoot anyway.
+        if id >= MpTrIdStepUp() && id < MpTrIdStepUp() + 2 {
+            let upList = id - MpTrIdStepUp();
+            this.MpTrSetTop(upList, (upList == 1 ? ui.theirTop : ui.listTop) - 1);
+            return;
+        }
+        if id >= MpTrIdStepDown() && id < MpTrIdStepDown() + 2 {
+            let downList = id - MpTrIdStepDown();
+            this.MpTrSetTop(downList, (downList == 1 ? ui.theirTop : ui.listTop) + 1);
+            return;
+        }
+
         if !v.live {
             return;
         }
