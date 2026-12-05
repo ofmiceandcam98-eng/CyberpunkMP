@@ -187,3 +187,55 @@ public static func MpQuestsSilenced() -> Bool {
 
   return IsDefined(network) && network.IsConnected();
 }
+
+/*
+ * The male world template pays out a Phantom Liberty reward its own story already earned.
+ *
+ * zeldfep gained exactly 25,000 eddies in some sessions, standing at the spawn point with no
+ * trade running (Atlas: zeldfep-gained-25000-eddies-with-no-trade-or-pickup-the-serv), and
+ * the server stored it, because saves take the client's balance. test.115's journal log named
+ * the payer on 2026-12-05: 9-47 ms before the money, the cfana phone conversation
+ * q302_reward_oath_money_accepted fired. The shipped quest graph (q302.questphase) ends that
+ * conversation in questGiveReward QuestRewards.q302_reward_oath_money_accepted, a 25000-eddy
+ * currencyPackage (main_quests.tweak in the game's REDmod tweak sources).
+ *
+ * The template (ManualSave-122) was saved after q302 with that chain still waiting: 12 game
+ * hours, then a side-content token, then 3 seconds. Every world load starts it again, which
+ * is why it paid in some sessions and not others - the token is the variable part. No node in
+ * the chain reads a fact we could set, so the reward itself is refused here, ONLY while
+ * connected. Singleplayer still pays it. The texts still arrive online; they just pay nothing.
+ *
+ * DO NOT widen this into "no quest rewards online" without a decision. Players can earn money
+ * on the server, and the map's money decree holds the client authoritative over its own
+ * balance. This list is rewards the TEMPLATE carries, not rewards a player earns. The declined
+ * twin pays 12000 from the same chain and is listed so a template that took the other answer
+ * is covered too. A refreshed template would make both moot - parked behind
+ * a-republished-world-template-never-reaches-a-player-who-alre on the Atlas.
+ *
+ * Wrapped at GiveReward because every script route lands here: the quest node sends a
+ * RewardEvent, PlayerPuppet.OnRewardEvent calls GiveReward, and the overload without an
+ * amount forwards to this one.
+ */
+@wrapMethod(RPGManager)
+public final static func GiveReward(gi: GameInstance, rewardID: TweakDBID, amount: Int32, opt target: StatsObjectID, opt moneyMultiplier: Float) -> Void {
+  let refused = MpTemplateRewardRefused(rewardID);
+
+  if NotEquals(refused, "") && MpQuestsSilenced() {
+    GameInstance.GetNetworkWorldSystem().ScriptLog(s"[Reward] refused the template's pending reward \(refused) - connected, so it pays nothing; singleplayer still pays it");
+    return;
+  }
+
+  wrappedMethod(gi, rewardID, amount, target, moneyMultiplier);
+}
+
+// A label for a reward the world template carries, or "" for every other reward. Labels,
+// because TDBID.ToStringDEBUG returns "" on a release build.
+public func MpTemplateRewardRefused(rewardID: TweakDBID) -> String {
+  if rewardID == t"QuestRewards.q302_reward_oath_money_accepted" {
+    return "q302_reward_oath_money_accepted (25000 eddies)";
+  }
+  if rewardID == t"QuestRewards.q302_reward_oath_money_declined" {
+    return "q302_reward_oath_money_declined (12000 eddies)";
+  }
+  return "";
+}
