@@ -41,6 +41,13 @@ protected cb func OnItemAddedToInventory(evt: ref<ItemAddedEvent>) -> Bool {
             let where = this.GetWorldPosition();
 
             network.ScriptLog(s"[MONEY] 0 added: event says \(evt.currentQuantity), silent \(evt.flaggedAsSilent), holding \(GameInstance.GetTransactionSystem(this.GetGame()).GetItemQuantity(this, MarketSystem.Money())), at \(where.X), \(where.Y), \(where.Z)");
+
+            // What the journal did just before - which quest, objective or message paid it.
+            if IsDefined(this.m_mpJournalLog) {
+                this.m_mpJournalLog.Replay(network);
+            } else {
+                network.ScriptLog("[QuestLog] no journal log on this body - nothing to replay");
+            }
         }
     }
 

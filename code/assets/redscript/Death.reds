@@ -278,6 +278,9 @@ protected cb func OnGameAttached() -> Bool {
     // moment that session has one to bind the poll to. See Combat.reds.
     MpArmStatusPoll(this);
 
+    // Diagnostic: names whatever pays the template's 25,000 eddies. See QuestDiagnostics.reds.
+    MpArmJournalLog(this);
+
     return result;
 }
 

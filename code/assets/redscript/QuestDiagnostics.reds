@@ -146,3 +146,115 @@ protected cb func OnTriggerCall(data: Variant) -> Bool {
 
   return wrappedMethod(data);
 }
+
+/*
+ * Every journal change while connected, and the last dozen replayed whenever money arrives.
+ * Logs only; suppresses nothing.
+ *
+ * Why: zeldfep gains exactly 25,000 eddies once a session on the male world template, at the
+ * spawn point with nobody near and no trade running, and nothing in the log says what paid it
+ * (Atlas: zeldfep-gained-25000-eddies-with-no-trade-or-pickup-the-serv). A quest reward or a
+ * fixer's payment moves a journal entry - a quest, an objective, a phone message - at the same
+ * moment, and the entry's id names it. No phone call was presented at either gain on
+ * 2026-12-04 ([PhoneDebug] above stayed silent), so the journal is the next place to look.
+ *
+ * Registered the way the game's own quest list and notification queue do
+ * (questListGameController.script, journalNotification.script): RegisterScriptCallback with
+ * gameJournalListenerType.State, then GetEntry(hash) for the entry.
+ */
+public class MpJournalLog extends IScriptable {
+  private let m_game: GameInstance;
+  private let m_recent: array<String>;
+  private let m_recentAt: array<Float>;
+  private let m_logged: Int32;
+
+  public func Start(game: GameInstance) -> Void {
+    this.m_game = game;
+    let journal = GameInstance.GetJournalManager(game);
+    if IsDefined(journal) {
+      journal.RegisterScriptCallback(this, n"OnMpJournalState", gameJournalListenerType.State);
+    }
+  }
+
+  protected cb func OnMpJournalState(hash: Uint32, className: CName, notifyOption: JournalNotifyOption, changeType: JournalChangeType) -> Bool {
+    let journal = GameInstance.GetJournalManager(this.m_game);
+    if !IsDefined(journal) {
+      return false;
+    }
+    let entry = journal.GetEntry(hash);
+    let line = s"\(NameToString(className)) \(MpJournalPath(journal, entry))";
+    if IsDefined(entry) {
+      line += s" state \(EnumInt(journal.GetEntryState(entry)))";
+    }
+    line += s" notify \(EnumInt(notifyOption)) change \(EnumInt(changeType))";
+
+    // The replay keeps the last twelve whether or not we are connected.
+    ArrayPush(this.m_recent, line);
+    ArrayPush(this.m_recentAt, EngineTime.ToFloat(GameInstance.GetSimTime(this.m_game)));
+    if ArraySize(this.m_recent) > 12 {
+      ArrayErase(this.m_recent, 0);
+      ArrayErase(this.m_recentAt, 0);
+    }
+
+    // Live, while connected, capped: a world load can move a lot of entries at once, and the
+    // replay beside the money line is what matters if the cap is reached.
+    let network = GameInstance.GetNetworkWorldSystem();
+    if IsDefined(network) && network.IsConnected() {
+      this.m_logged += 1;
+      if this.m_logged <= 400 {
+        network.ScriptLog(s"[QuestLog] \(line)");
+      } else {
+        if this.m_logged == 401 {
+          network.ScriptLog("[QuestLog] 400 journal changes logged in this world - the rest only show in the replay beside a [MONEY] line");
+        }
+      }
+    }
+    return true;
+  }
+
+  // Called from the money hook in Inventory.reds, right after its [MONEY] 0 added line.
+  public func Replay(network: ref<NetworkWorldSystem>) -> Void {
+    let count = ArraySize(this.m_recent);
+    if count == 0 {
+      network.ScriptLog("[QuestLog] no journal change since this body attached");
+      return;
+    }
+    let now = EngineTime.ToFloat(GameInstance.GetSimTime(this.m_game));
+    network.ScriptLog(s"[QuestLog] the last \(count) journal change(s) before this money:");
+    let i = 0;
+    while i < count {
+      network.ScriptLog(s"[QuestLog]   \(now - this.m_recentAt[i])s before: \(this.m_recent[i])");
+      i += 1;
+    }
+  }
+}
+
+// An entry and up to three of its parents, outermost first: quest/phase/objective. Ids are
+// strings, so unlike TDBIDs they survive a release build.
+public func MpJournalPath(journal: ref<JournalManager>, entry: wref<JournalEntry>) -> String {
+  if !IsDefined(entry) {
+    return "<no entry>";
+  }
+  let path = entry.GetId();
+  let parent = journal.GetParentEntry(entry);
+  let depth = 0;
+  while IsDefined(parent) && depth < 3 {
+    path = parent.GetId() + "/" + path;
+    parent = journal.GetParentEntry(parent);
+    depth += 1;
+  }
+  return path;
+}
+
+@addField(PlayerPuppet)
+public let m_mpJournalLog: ref<MpJournalLog>;
+
+// Once per body; the field keeps the listener alive for as long as the body lives.
+public func MpArmJournalLog(player: ref<PlayerPuppet>) -> Void {
+  if !IsDefined(player) || IsDefined(player.m_mpJournalLog) {
+    return;
+  }
+  let log = new MpJournalLog();
+  log.Start(player.GetGame());
+  player.m_mpJournalLog = log;
+}
