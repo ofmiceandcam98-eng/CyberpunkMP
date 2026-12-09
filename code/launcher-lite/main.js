@@ -2852,15 +2852,11 @@ async function uninstallMod () {
   const modDir = findModDir()
   if (!modDir) throw new Error('The mod does not appear to be installed.')
 
-  const running = await new Promise((resolve) => {
-    const check = spawn('tasklist', ['/FI', 'IMAGENAME eq Cyberpunk2077.exe', '/NH'], { windowsHide: true })
-    let out = ''
-    check.stdout.on('data', (c) => { out += c.toString() })
-    check.on('close', () => resolve(out.includes('Cyberpunk2077.exe')))
-    check.on('error', () => resolve(false))
-  })
-
-  if (running) throw new Error('Close Cyberpunk 2077 first.')
+  // isGameRunning, not a tasklist of its own. This function kept its own copy of the old
+  // check when isGameRunning was rewritten (2026-09-26), so a crashed game's leftover
+  // process - which tasklist lists for ever - still made Remove answer "Close Cyberpunk
+  // 2077 first" until a reboot, with the game plainly closed.
+  if (await isGameRunning()) throw new Error('Close Cyberpunk 2077 first.')
 
   const choice = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
@@ -6861,13 +6857,50 @@ ipcMain.handle('prerelease:install', async (_event, tag) => {
 
 ipcMain.handle('prerelease:restore', async () => {
   if (!isAdmin()) return { ok: false, error: 'Test builds are for people with the dev role.' }
+  return restoreShippedMod()
+})
 
+/**
+ * Puts the public release back over a test build. The way off a test build.
+ *
+ * TWO THINGS THIS USED TO GET WRONG, both of which left somebody stuck on a test build
+ * with a message naming the wrong cause:
+ *
+ *   It never asked whether the game was running, though installing a test build does. The
+ *   extract clears the shipped folders first, so a held DLL meant a half-cleared install.
+ *
+ *   The download AND the extract sat in one catch labelled "offline or API down". A file
+ *   that could not be written - the game holding it, an antivirus, a permission - was
+ *   swallowed there, and what the person read was "Could not fetch the shipped mod and no
+ *   local backup exists". The release had been fetched fine.
+ *
+ * So the two are separate now. Not being able to FETCH falls back to the local backup, as
+ * before, and says what stopped the fetch. Not being able to WRITE is said as that, with
+ * the system's own code, and the test-build mark stays set so the launcher does not claim
+ * a restore that did not happen. Every outcome is a line in the launcher log.
+ */
+async function restoreShippedMod () {
   try {
     const modDir = findModDir()
     if (!modDir) return { ok: false, error: 'Mod folder not found.' }
 
+    if (await isGameRunning()) {
+      launcherLog('restore refused: the game is running')
+      return { ok: false, error: 'Close Cyberpunk 2077 first - the game is holding the mod files open.' }
+    }
+
     const dllPath = path.join(modDir, 'CyberpunkMP.dll')
     const backupPath = path.join(modDir, 'CyberpunkMP.dll.shipped')
+    const notWritten = (err) => {
+      const why = err && (err.code || err.message) ? String(err.code || err.message) : 'unknown'
+      launcherLog(`restore: could not write the mod files - ${err && err.message ? err.message : why}`)
+      return {
+        ok: false,
+        error: `The public release could not be put in place (${why}). Something is holding the ` +
+               "mod's files: close Cyberpunk 2077, or restart the PC, then press Restore again. " +
+               'You are still on the test build.'
+      }
+    }
 
     // Restore fetches the CURRENT release DLL rather than trusting the backup.
     //
@@ -6887,6 +6920,11 @@ ipcMain.handle('prerelease:restore', async () => {
     // exact mismatch the note above is about, just from the other direction. Re-extracting
     // ModPayload.zip restores both halves from the same release, which is the only pair
     // guaranteed to agree.
+    //
+    // STEP 1, FETCH. Only what can go wrong between here and GitHub is caught here.
+    let fetched = null
+    let fetchProblem = null
+
     try {
       const release = await axios.get(
         `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { timeout: 8000 })
@@ -6895,7 +6933,9 @@ ipcMain.handle('prerelease:restore', async () => {
       const payload = assets.find((a) => a.name === 'ModPayload.zip')
       const asset = payload || assets.find((a) => a.name === 'CyberpunkMP.dll')
 
-      if (asset) {
+      if (!asset) {
+        fetchProblem = 'the latest release carries neither ModPayload.zip nor CyberpunkMP.dll'
+      } else {
         const download = await axios.get(asset.browser_download_url,
           { responseType: 'arraybuffer', timeout: 120000, maxRedirects: 5 })
         const bytes = Buffer.from(download.data)
@@ -6906,29 +6946,62 @@ ipcMain.handle('prerelease:restore', async () => {
 
         const plausible = !payload || bytes.length >= 1024 * 1024
 
-        if (intact && plausible) {
-          if (payload) ManifestKit.extractPayloadClean(modDir, new AdmZip(bytes))
-          else writeFileSync(dllPath, bytes)
-
-          if (existsSync(backupPath)) unlinkSync(backupPath)
-          saveSettings({ testBuildTag: undefined })
-          return { ok: true, source: payload ? 'latest release payload' : 'latest release' }
-        }
+        if (!intact) fetchProblem = 'the download did not match the checksum GitHub publishes for it'
+        else if (!plausible) fetchProblem = 'the download was too small to be the mod'
+        else fetched = { bytes, payload: Boolean(payload) }
       }
-    } catch { /* offline or API down - fall back to the local backup */ }
+    } catch (err) {
+      fetchProblem = ManifestKit.releaseChannelError(err, 'the public release could not be downloaded')
+    }
 
-    if (!existsSync(backupPath))
-      return { ok: false, error: 'Could not fetch the shipped mod and no local backup exists - use Reinstall mod files.' }
+    // STEP 2, WRITE. A failure from here on is this machine refusing the files, and it is
+    // reported as that - never as a download problem.
+    if (fetched) {
+      try {
+        if (fetched.payload) {
+          const cleanFailures = ManifestKit.extractPayloadClean(modDir, new AdmZip(fetched.bytes))
+          for (const failure of cleanFailures || []) {
+            launcherLog(`restore: could not clear ${failure.dir} before extracting - ${failure.message}`)
+          }
+        } else {
+          writeFileSync(dllPath, fetched.bytes)
+        }
+      } catch (err) {
+        return notWritten(err)
+      }
 
-    copyFileSync(backupPath, dllPath)
-    unlinkSync(backupPath)
+      try { if (existsSync(backupPath)) unlinkSync(backupPath) } catch { /* a stale backup is harmless */ }
+      saveSettings({ testBuildTag: undefined })
+      launcherLog(`restore: public release put back (${fetched.payload ? 'whole payload' : 'DLL only'})`)
+      return { ok: true, source: fetched.payload ? 'latest release payload' : 'latest release' }
+    }
+
+    launcherLog(`restore: the public release could not be fetched - ${fetchProblem}`)
+
+    if (!existsSync(backupPath)) {
+      return {
+        ok: false,
+        error: `Could not fetch the public release (${fetchProblem}) and no local backup exists - ` +
+               'try again in a minute, or use Reinstall mod files.'
+      }
+    }
+
+    try {
+      copyFileSync(backupPath, dllPath)
+      unlinkSync(backupPath)
+    } catch (err) {
+      return notWritten(err)
+    }
+
     saveSettings({ testBuildTag: undefined })
+    launcherLog('restore: public release DLL put back from the local backup (offline)')
 
     return { ok: true, source: 'local backup (offline) - Reinstall mod files if the game will not start' }
   } catch (err) {
-    return { ok: false, error: ManifestKit.releaseChannelError(err, 'the public release could not be downloaded') }
+    launcherLog(`restore: stopped - ${err.message}`)
+    return { ok: false, error: err.message }
   }
-})
+}
 
 // Opens a download page in the user's real browser. Nothing is fetched by the
 // launcher here - these are first-time installs the player performs themselves.

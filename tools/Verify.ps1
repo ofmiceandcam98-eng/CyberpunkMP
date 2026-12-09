@@ -612,10 +612,14 @@ if (-not $SkipTests) {
         #   session.selftest.mjs     a saved Discord sign-in was deleted by any hiccup at
         #                            start and by the token's seven-day life; only Discord
         #                            refusing the token may end one.
+        #   testbuild.selftest.mjs   the ways off a test build: Remove mod was blocked by a
+        #                            dead game's leftover process, and Restore reported a
+        #                            file it could not write as a download that failed.
         $launcherTests = @(
             (Join-Path $launcherDir "require.selftest.mjs"),
             (Join-Path $launcherDir "undeclared.selftest.mjs"),
-            (Join-Path $launcherDir "session.selftest.mjs")
+            (Join-Path $launcherDir "session.selftest.mjs"),
+            (Join-Path $launcherDir "testbuild.selftest.mjs")
         )
 
         if (-not (Test-Path (Join-Path $launcherDir "node_modules"))) {
