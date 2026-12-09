@@ -6,6 +6,36 @@ Unofficial build of [CyberpunkMP](https://github.com/tiltedphoques/CyberpunkMP) 
 
 **Helping out?** Start with [CONTRIBUTING.md](https://github.com/ofmiceandcam98-eng/CyberpunkMP/blob/main/CONTRIBUTING.md) — the build toolchain has load-bearing version pins and a clean checkout of upstream does not compile.
 
+## What changed — v0.3.130
+
+**Launcher only.** The game and the server did not change, and your mod does not need updating.
+
+- **Uninstall and Deep clean now really remove things.** Since August they removed nothing:
+  Uninstall left your saved sign-in, your settings and your shortcuts behind, and Deep clean
+  ended with "require is not defined". This is the first release where that cleanup actually
+  runs on anyone's PC, so if either one removes something it should not have, tell us in Discord.
+- **A network hiccup no longer signs you out.** If Discord did not answer when the launcher
+  opened - no internet yet after a restart, a timeout, a busy minute at Discord - the launcher
+  forgot your sign-in for good. Now it keeps it, tells you Discord is not answering, and signs
+  you in by itself as soon as Discord does.
+- **Signing in still lasts seven days.** That is how long Discord's sign-in lasts. The launcher
+  can now renew it without asking you again, but Discord has to allow that for our application
+  first and it does not yet. When it does, nothing new needs installing.
+- **GOG installs are found properly, and so is a Steam that is not in its default folder.** The
+  launcher asks Windows where they are instead of guessing folder names.
+- **Remove mod no longer says "Close Cyberpunk 2077 first" when the game is closed.** A game
+  that had crashed could leave it saying that until you restarted the PC.
+- **Messages that send you somewhere in Settings now name the right tab.** One of them told
+  everybody to paste their Nexus key into a tab only devs can see. The box is under
+  Settings > Tools > Nexus Mods account.
+- **Testers: the warning on a test build points at the right place.** It said Tools > Test
+  builds; they are under Settings > Dev. And anybody on a test build can go back to the public
+  release from Settings > Tools > Return to the public release, with or without the dev role.
+- **Testers: going back to the public release says why when it fails.** It used to report a
+  file it could not write as a download that had failed.
+- **Devs and admins: the window grows to fit your extra controls when you sign in**, unless you
+  have resized it yourself.
+
 ## What changed — v0.3.129
 
 **Launcher only.** The game and the server did not change, and your mod does not need updating.
