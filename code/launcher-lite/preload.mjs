@@ -75,6 +75,8 @@ contextBridge.exposeInMainWorld('launcher', {
   prereleaseList: () => ipcRenderer.invoke('prerelease:list'),
   prereleaseInstall: (tag) => ipcRenderer.invoke('prerelease:install', tag),
   prereleaseRestore: () => ipcRenderer.invoke('prerelease:restore'),
+  // Off a test build for anybody on one - no dev role, main confirms first.
+  leaveTestBuild: () => ipcRenderer.invoke('testbuild:leave'),
   prereleaseOpenNotes: (tag) => ipcRenderer.invoke('prerelease:open-notes', tag),
 
   // The coordination service itself - started alongside the game server, controllable

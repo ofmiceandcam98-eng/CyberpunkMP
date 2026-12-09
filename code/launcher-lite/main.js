@@ -394,7 +394,7 @@ function queueNotifyInstalled (modId, result) {
   runModQueue()
 }
 
-// Settings > "Direct install from Nexus": every mod on the server's list that is
+// Settings > Tools > "Direct install from Nexus": every mod on the server's list that is
 // missing here, queued in dependency order and downloaded ONE AT A TIME - frameworks
 // first, visibly, in the queue under the mod list.
 ipcMain.handle('mods:installMissing', async () => {
@@ -898,8 +898,8 @@ function saveSettings (patch) {
 /**
  * The push-to-talk key, moved off V once for anyone the old default put there.
  *
- * The default used to be IK_V - the game's vehicle-summon key - and the Settings > Voice
- * page saves the WHOLE voice block whenever any control changes, a volume slider included.
+ * The default used to be IK_V - the game's vehicle-summon key - and the Voice tab of
+ * Settings saves the WHOLE voice block whenever any control changes, a volume slider included.
  * So most people who ever opened that page have IK_V saved explicitly, not as a default,
  * and changing the default alone would never reach them.
  *
@@ -2202,9 +2202,10 @@ async function installEverything (onProgress = () => {}) {
     throw new Error(
       `You are on test build ${activeTestTag}. Install everything puts the public release ` +
       'on, which cannot connect to the test server - so nothing was changed.\n\n' +
-      'To move to a newer test build: Tools > Test builds > Install.\n' +
-      'To deliberately return to the public release: Tools > Test builds > Restore.\n' +
-      'To rebuild from scratch: Settings > Remove mod, then Install everything.'
+      'To move to a newer test build: Settings > Dev > Test builds > Install. ' +
+      'The Dev tab shows once you are signed in with the dev role.\n' +
+      'To return to the public release: Settings > Tools > Return to the public release.\n' +
+      'To rebuild from scratch: Settings > Remove > "Remove the mod", then Settings > Tools > "Install everything".'
     )
   }
 
@@ -2647,17 +2648,18 @@ async function applyUpdate (onProgress = () => {}) {
   // silently reinstall the public RELEASE over it. Measured 2026-09-10: a dev on a test
   // build pressed the big Update button, got the release (whose protocol cannot
   // handshake the test server), and the only symptom was a bare "can't connect" that
-  // read as a server fault. The deliberate ways off a test build are Tools > Test
-  // builds (to move between test builds) and Restore (to return to the release) - both
-  // say what they are doing. Update must not be a third, silent one.
+  // read as a server fault. The deliberate ways off a test build are
+  // Settings > Dev > Test builds > Install (to move between test builds) and
+  // Settings > Tools > Return to the public release. Both say what they are doing. Update must not be a third, silent one.
   const activeTestTag = loadSettings().testBuildTag
   if (activeTestTag) {
     launcherLog(`update refused: test build ${activeTestTag} is installed - Update would replace it with the release`)
     throw new Error(
       `You are on test build ${activeTestTag}. Update installs the public release, ` +
       'which cannot connect to the test server - so nothing was changed.\n\n' +
-      'To move to a newer test build: Tools > Test builds > Install.\n' +
-      'To deliberately return to the public release: Tools > Test builds > Restore.'
+      'To move to a newer test build: Settings > Dev > Test builds > Install. ' +
+      'The Dev tab shows once you are signed in with the dev role.\n' +
+      'To return to the public release: Settings > Tools > Return to the public release.'
     )
   }
 
@@ -2852,15 +2854,11 @@ async function uninstallMod () {
   const modDir = findModDir()
   if (!modDir) throw new Error('The mod does not appear to be installed.')
 
-  const running = await new Promise((resolve) => {
-    const check = spawn('tasklist', ['/FI', 'IMAGENAME eq Cyberpunk2077.exe', '/NH'], { windowsHide: true })
-    let out = ''
-    check.stdout.on('data', (c) => { out += c.toString() })
-    check.on('close', () => resolve(out.includes('Cyberpunk2077.exe')))
-    check.on('error', () => resolve(false))
-  })
-
-  if (running) throw new Error('Close Cyberpunk 2077 first.')
+  // isGameRunning, not a tasklist of its own. This function kept its own copy of the old
+  // check when isGameRunning was rewritten (2026-09-26), so a crashed game's leftover
+  // process - which tasklist lists for ever - still made Remove answer "Close Cyberpunk
+  // 2077 first" until a reboot, with the game plainly closed.
+  if (await isGameRunning()) throw new Error('Close Cyberpunk 2077 first.')
 
   const choice = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
@@ -3953,7 +3951,7 @@ async function launchGame () {
     if (password) args.push(`--server-password=${password}`)
   }
 
-  // Voice preferences, chosen in Settings > Voice and handed over at launch.
+  // Voice preferences, chosen in Settings > Voice, and handed over at launch.
   //
   // Passed as arguments because that is how the mod already receives its configuration -
   // the same path -ip and -port take - rather than inventing a config file and a watcher
@@ -6004,7 +6002,7 @@ ipcMain.handle('launcher:uninstall', async () => {
   return { ok: true }
 })
 
-// Settings > Deep clean: the same manifest sweep the uninstaller runs, minus what a
+// Settings > Tools > Deep clean: the same manifest sweep the uninstaller runs, minus what a
 // working install needs (its own data folder, its own registry row, live shortcuts).
 // Everything it finds is by definition wreckage from OLD installs - the exact debris
 // behind "fresh install fails": stale data folders under previous names, ghost rows
@@ -6306,7 +6304,7 @@ ipcMain.handle('system:checkup', async () => {
           ? 'all six present'
           : `${stale.join(', ')} not confirmed at the versions this release pins - ` +
             (loadSettings().testBuildTag
-              ? 'a test build leaves these alone; Tools > Test builds > Restore, then Update'
+              ? 'a test build leaves these alone; Settings > Tools > Return to the public release, then Update'
               : 'press Update'))
     }
   }
@@ -6861,13 +6859,93 @@ ipcMain.handle('prerelease:install', async (_event, tag) => {
 
 ipcMain.handle('prerelease:restore', async () => {
   if (!isAdmin()) return { ok: false, error: 'Test builds are for people with the dev role.' }
+  return restoreShippedMod()
+})
 
+ipcMain.handle('testbuild:leave', () => leaveTestBuild())
+
+/**
+ * Off a test build and back to the public release, for whoever is on one.
+ *
+ * WHY THIS IS NOT BEHIND THE DEV ROLE. Installing a test build is: they are for the people
+ * testing. But on a test build Update and Install everything refuse, and the one way back
+ * was Restore in the Dev tab - which is on the page only for somebody the launcher
+ * currently sees as a dev. A sign-in that has run out, or a role lookup that failed with
+ * nothing cached, and there was no way off at all (zeldfep, 2026-12-08: "yes build it").
+ *
+ * Putting the public release back installs nothing a player cannot already get, so it
+ * needs no role. It does need a deliberate yes: the public release cannot connect to the
+ * test server, and getting onto a test build again DOES need the role. So this asks first,
+ * says both, and does nothing at all for somebody who is not on a test build.
+ */
+async function leaveTestBuild () {
+  const tag = loadSettings().testBuildTag
+  if (!tag) {
+    return { ok: false, error: 'You are not on a test build - the public release is what is installed.' }
+  }
+
+  const choice = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: ['Return to the public release', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Return to the public release',
+    message: 'Replace the test build with the public release?',
+    detail:
+      `You are on test build ${tag}.\n\n` +
+      'The public release cannot connect to the test server, and getting onto a test ' +
+      'build again needs the dev role.\n\n' +
+      'Your game, your saves and your other mods are left alone.'
+  })
+
+  if (choice.response !== 0) return { ok: false, cancelled: true }
+
+  launcherLog(`leaving test build ${tag} for the public release`)
+  return restoreShippedMod()
+}
+
+/**
+ * Puts the public release back over a test build. The way off a test build.
+ *
+ * TWO THINGS THIS USED TO GET WRONG, both of which left somebody stuck on a test build
+ * with a message naming the wrong cause:
+ *
+ *   It never asked whether the game was running, though installing a test build does. The
+ *   extract clears the shipped folders first, so a held DLL meant a half-cleared install.
+ *
+ *   The download AND the extract sat in one catch labelled "offline or API down". A file
+ *   that could not be written - the game holding it, an antivirus, a permission - was
+ *   swallowed there, and what the person read was "Could not fetch the shipped mod and no
+ *   local backup exists". The release had been fetched fine.
+ *
+ * So the two are separate now. Not being able to FETCH falls back to the local backup, as
+ * before, and says what stopped the fetch. Not being able to WRITE is said as that, with
+ * the system's own code, and the test-build mark stays set so the launcher does not claim
+ * a restore that did not happen. Every outcome is a line in the launcher log.
+ */
+async function restoreShippedMod () {
   try {
     const modDir = findModDir()
     if (!modDir) return { ok: false, error: 'Mod folder not found.' }
 
+    if (await isGameRunning()) {
+      launcherLog('restore refused: the game is running')
+      return { ok: false, error: 'Close Cyberpunk 2077 first - the game is holding the mod files open.' }
+    }
+
     const dllPath = path.join(modDir, 'CyberpunkMP.dll')
     const backupPath = path.join(modDir, 'CyberpunkMP.dll.shipped')
+    const notWritten = (err) => {
+      const why = err && (err.code || err.message) ? String(err.code || err.message) : 'unknown'
+      launcherLog(`restore: could not write the mod files - ${err && err.message ? err.message : why}`)
+      return {
+        ok: false,
+        error: `The public release could not be put in place (${why}). Something is holding the ` +
+               "mod's files: close Cyberpunk 2077, or restart the PC, then press Restore again. " +
+               'You are still on the test build.'
+      }
+    }
 
     // Restore fetches the CURRENT release DLL rather than trusting the backup.
     //
@@ -6887,6 +6965,11 @@ ipcMain.handle('prerelease:restore', async () => {
     // exact mismatch the note above is about, just from the other direction. Re-extracting
     // ModPayload.zip restores both halves from the same release, which is the only pair
     // guaranteed to agree.
+    //
+    // STEP 1, FETCH. Only what can go wrong between here and GitHub is caught here.
+    let fetched = null
+    let fetchProblem = null
+
     try {
       const release = await axios.get(
         `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { timeout: 8000 })
@@ -6895,7 +6978,9 @@ ipcMain.handle('prerelease:restore', async () => {
       const payload = assets.find((a) => a.name === 'ModPayload.zip')
       const asset = payload || assets.find((a) => a.name === 'CyberpunkMP.dll')
 
-      if (asset) {
+      if (!asset) {
+        fetchProblem = 'the latest release carries neither ModPayload.zip nor CyberpunkMP.dll'
+      } else {
         const download = await axios.get(asset.browser_download_url,
           { responseType: 'arraybuffer', timeout: 120000, maxRedirects: 5 })
         const bytes = Buffer.from(download.data)
@@ -6906,29 +6991,62 @@ ipcMain.handle('prerelease:restore', async () => {
 
         const plausible = !payload || bytes.length >= 1024 * 1024
 
-        if (intact && plausible) {
-          if (payload) ManifestKit.extractPayloadClean(modDir, new AdmZip(bytes))
-          else writeFileSync(dllPath, bytes)
-
-          if (existsSync(backupPath)) unlinkSync(backupPath)
-          saveSettings({ testBuildTag: undefined })
-          return { ok: true, source: payload ? 'latest release payload' : 'latest release' }
-        }
+        if (!intact) fetchProblem = 'the download did not match the checksum GitHub publishes for it'
+        else if (!plausible) fetchProblem = 'the download was too small to be the mod'
+        else fetched = { bytes, payload: Boolean(payload) }
       }
-    } catch { /* offline or API down - fall back to the local backup */ }
+    } catch (err) {
+      fetchProblem = ManifestKit.releaseChannelError(err, 'the public release could not be downloaded')
+    }
 
-    if (!existsSync(backupPath))
-      return { ok: false, error: 'Could not fetch the shipped mod and no local backup exists - use Reinstall mod files.' }
+    // STEP 2, WRITE. A failure from here on is this machine refusing the files, and it is
+    // reported as that - never as a download problem.
+    if (fetched) {
+      try {
+        if (fetched.payload) {
+          const cleanFailures = ManifestKit.extractPayloadClean(modDir, new AdmZip(fetched.bytes))
+          for (const failure of cleanFailures || []) {
+            launcherLog(`restore: could not clear ${failure.dir} before extracting - ${failure.message}`)
+          }
+        } else {
+          writeFileSync(dllPath, fetched.bytes)
+        }
+      } catch (err) {
+        return notWritten(err)
+      }
 
-    copyFileSync(backupPath, dllPath)
-    unlinkSync(backupPath)
+      try { if (existsSync(backupPath)) unlinkSync(backupPath) } catch { /* a stale backup is harmless */ }
+      saveSettings({ testBuildTag: undefined })
+      launcherLog(`restore: public release put back (${fetched.payload ? 'whole payload' : 'DLL only'})`)
+      return { ok: true, source: fetched.payload ? 'latest release payload' : 'latest release' }
+    }
+
+    launcherLog(`restore: the public release could not be fetched - ${fetchProblem}`)
+
+    if (!existsSync(backupPath)) {
+      return {
+        ok: false,
+        error: `Could not fetch the public release (${fetchProblem}) and no local backup exists. ` +
+               'Try again in a minute. You are still on the test build.'
+      }
+    }
+
+    try {
+      copyFileSync(backupPath, dllPath)
+      unlinkSync(backupPath)
+    } catch (err) {
+      return notWritten(err)
+    }
+
     saveSettings({ testBuildTag: undefined })
+    launcherLog('restore: public release DLL put back from the local backup (offline)')
 
     return { ok: true, source: 'local backup (offline) - Reinstall mod files if the game will not start' }
   } catch (err) {
-    return { ok: false, error: ManifestKit.releaseChannelError(err, 'the public release could not be downloaded') }
+    launcherLog(`restore: stopped - ${err.message}`)
+    return { ok: false, error: err.message }
   }
-})
+}
 
 // Opens a download page in the user's real browser. Nothing is fetched by the
 // launcher here - these are first-time installs the player performs themselves.

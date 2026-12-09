@@ -1750,6 +1750,21 @@
               </button>
             </div>
           </div>
+          <div class="tool" id="leaveTestBuildTool" style="display:none">
+            <div class="txt">
+              <div class="tool-name">Return to the public release</div>
+              <div class="tool-desc">
+                You are on a test build<span id="leaveTestBuildTag"></span>. This puts the public
+                release back over it. The public release cannot connect to the test server, and
+                getting onto a test build again needs the dev role.
+              </div>
+            </div>
+            <div class="act">
+              <button class="sb sb-bracket glitches" id="leaveTestBuild" type="button" aria-label="Return to the public release">
+                <span class="fill"></span><span class="scan"></span><span class="c" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="pips" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="label" data-text="Return">Return</span>
+              </button>
+            </div>
+          </div>
           <div class="tool">
             <div class="txt">
               <div class="tool-name">Nexus Mods account</div>
@@ -3041,9 +3056,21 @@
     }
   }
 
+  // The way off a test build that needs no role: Settings > Tools > Return to the public
+  // release. It is on the page only while a test build is installed, because that is the only
+  // time it means anything - and it is in Tools, not Dev, because the Dev tab is hidden from
+  // anybody the launcher does not currently see as a dev, which is exactly who got stuck.
+  function syncLeaveTestBuild () {
+    const tag = updateState && updateState.installed && updateState.testBuildTag ? updateState.testBuildTag : null
+    $('leaveTestBuildTool').style.display = tag ? '' : 'none'
+    $('leaveTestBuildTag').textContent = tag ? ' (' + tag + ')' : ''
+  }
+
   function renderUpdateState () {
     const dot = $('updateDot')
     const text = $('updateText')
+
+    syncLeaveTestBuild()
 
     if (!updateState) {
       dot.className = 'dot'
@@ -3083,7 +3110,7 @@
       // bouncing devs off the build that matches the test server - and this side never
       // heard. So every test build wore a big orange Update that could only print a refusal
       // (zeldfep, 2026-11-02, on test.78 with test.79 out: "whats up with this update
-      // button"). The deliberate way back is Tools > Test builds > Restore, which says so.
+      // button"). The deliberate way back is Settings > Tools > Return to the public release, which says so.
       if (updateState.testBuildTag) {
         const short = (tag) => String(tag).replace(/^.*-(test\.\d+)$/, '$1')
         text.textContent = 'Test build - ' + updateState.testBuildTag +
@@ -3923,6 +3950,23 @@
     refreshPrereleases()
   })
 
+  // Same restore, without the dev role: main asks for a yes first and says what it costs.
+  $('leaveTestBuild').addEventListener('click', async () => {
+    const btn = $('leaveTestBuild')
+    btn.disabled = true
+    setSettingsStatus('')
+
+    const result = await window.launcher.leaveTestBuild()
+    btn.disabled = false
+
+    if (result.cancelled) return
+    if (!result.ok) { setSettingsStatus(result.error || 'The public release could not be put back.', 'bad'); return }
+
+    setSettingsStatus('Public release restored. If the launcher offers an Update, take it.', 'good')
+    await checkUpdates()
+    updateRail()
+  })
+
   // Settings is a dialog: while it is open nothing behind it can be reached, by Tab or by a
   // screen reader, and closing it hands focus back to the gear. Tab past Done used to land
   // on JACK IN behind the window, where Enter launched the game with Settings still open.
@@ -4487,7 +4531,7 @@
       // application. Say so plainly and open the page that does work.
       await window.launcher.openLink('nexusApi')
       setStatus('Nexus would not approve the one-click sign-in, so your API key page is open - '
-        + 'copy the key into Settings > Dev.', 'error')
+        + 'copy the key into Settings > Tools > Nexus Mods account.', 'error')
     } catch (err) {
       setStatus('Could not reach Nexus: ' + err.message, 'error')
     } finally {
@@ -5626,7 +5670,7 @@
     readout.classList.remove('error')
 
     // On a test build the button only shows when a newer one exists, and installs THAT -
-    // the same path and the same loud DevInstall-symlink warning as Tools > Test builds.
+    // the same path and the same loud DevInstall-symlink warning as Settings > Dev > Test builds.
     if (updateState?.testBuildTag && newerTestBuild) {
       setStatus('Downloading ' + newerTestBuild + '...')
       const installed = await window.launcher.prereleaseInstall(newerTestBuild)
