@@ -531,7 +531,16 @@ if ($Launcher) {
     # functions out of main.js, which is the one thing here that catches an undeclared
     # identifier before a player presses the button: that is how installFull broke, twice.
     # renderer.selftest.mjs does the same for index.html's inline script, which nothing else reads.
-    foreach ($test in @("manifest.selftest.mjs", "prereq.selftest.mjs", "renderer.selftest.mjs")) {
+    #
+    # ALL of them, the same list Verify runs. This loop knew three of nine: the checks added
+    # since (require, undeclared, session, testbuild, menupaths, and the button kit) ran in
+    # Verify and not here, and a launcher-only ship does not go through Verify at all.
+    $launcherTests = @(
+        "require.selftest.mjs", "undeclared.selftest.mjs", "session.selftest.mjs", "testbuild.selftest.mjs",
+        "menupaths.selftest.mjs", "manifest.selftest.mjs", "prereq.selftest.mjs", "renderer.selftest.mjs",
+        (Join-Path $Repo "tools\tests\launcher_buttons_test.mjs")
+    )
+    foreach ($test in $launcherTests) {
         $testOutput = node $test 2>&1
         if ($LASTEXITCODE -ne 0) {
             Pop-Location
@@ -609,6 +618,31 @@ if ($Launcher) {
     $close = ([regex]::Matches($html, '</div>')).Count
     if ($open -ne $close) { Pop-Location; Die "unbalanced divs: $open open, $close close" }
     Ok "markup balanced"
+
+    # makensis cannot open a file whose full path reaches Windows' old 260-character limit,
+    # and pnpm's folder names put electron-builder's installer templates within a few
+    # characters of it. From a worktree with a long folder name the app builds, the installer
+    # does not, and all this script said was "packaging failed" (2026-12-08, a worktree named
+    # CyberpunkMP-launcher-require: 268 characters). Measured here, before the build, with the
+    # fix in the message.
+    $longestTemplate = 0
+    $templatesUnreadable = $false
+    try {
+        Get-ChildItem (Join-Path $LauncherDir "node_modules\.pnpm") -Directory -Filter "app-builder-lib@*" -ErrorAction Stop |
+            ForEach-Object { Join-Path $_.FullName "node_modules\app-builder-lib\templates\nsis" } |
+            Where-Object { Test-Path $_ } |
+            ForEach-Object { Get-ChildItem $_ -Recurse -File -ErrorAction Stop } |
+            ForEach-Object { if ($_.FullName.Length -gt $longestTemplate) { $longestTemplate = $_.FullName.Length } }
+    }
+    catch [System.IO.PathTooLongException] { $templatesUnreadable = $true }
+    catch { Warn "could not measure the installer templates' paths ($($_.Exception.Message)) - packaging will say if they are too long" }
+
+    if ($templatesUnreadable -or $longestTemplate -ge 260) {
+        $reach = if ($templatesUnreadable) { "over 260" } else { "$longestTemplate" }
+        Pop-Location
+        Die "this checkout's path is too long to build the installer from: electron-builder's installer templates reach $reach characters under $LauncherDir, and makensis stops at 259. Ship from a checkout with a shorter folder name (a worktree called NCO-rel beside the repo works), then run pnpm install there."
+    }
+    if ($longestTemplate -gt 0) { Ok "installer templates fit in a path ($longestTemplate of 259 characters)" }
 
     if ($WhatIf) { Warn "would package launcher" }
     else {
