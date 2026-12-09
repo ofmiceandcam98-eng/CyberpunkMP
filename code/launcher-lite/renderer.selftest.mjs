@@ -499,7 +499,7 @@ const ownRow = 'My Own ModINSTALLED'
 // JACK IN with its wire, when an update blocks play; in the row beside Verify for a newer test build.
 function updateRow (updateState, newerTestBuild = null) {
   return page({
-    functions: ['renderUpdateState', 'placeUpdate', 'playOnce', 'setHudButton'],
+    functions: ['renderUpdateState', 'syncLeaveTestBuild', 'placeUpdate', 'playOnce', 'setHudButton'],
     state: { updateState, newerTestBuild, manifestSummary: '' }
   })
 }
@@ -600,6 +600,23 @@ const packageJson = JSON.parse(text('./package.json'))
 check('the installer is still the assisted kind these two checks are about', packageJson.build.nsis.oneClick, false)
 check('Restart to update installs silently and reopens the app', /quitAndInstall\(true, true\)/.test(mainJs), true)
 check('closing the launcher does not start a silent install with no relaunch', /autoInstallOnAppQuit = false/.test(mainJs), true)
+
+// The way off a test build that needs no dev role: a row in Settings > Tools, on the page only
+// while a test build is installed.
+const leaveRow = (updateState) => {
+  const l = updateRow(updateState)
+  l.renderUpdateState()
+  return { shown: l.$('leaveTestBuildTool').style.display !== 'none', tag: l.$('leaveTestBuildTag').textContent }
+}
+check('on a test build the Return to the public release row is on the page, naming the build',
+  leaveRow({ installed: true, upToDate: true, testBuildTag: 'v0.3.128-worldstate-test.106' }),
+  { shown: true, tag: ' (v0.3.128-worldstate-test.106)' })
+check('on the public release it is not', leaveRow({ installed: true, upToDate: true, version: 'v0.3.129' }), { shown: false, tag: '' })
+check('with the mod not installed it is not', leaveRow({ installed: false, testBuildTag: 'left-over' }), { shown: false, tag: '' })
+check('before the first check answers it is not', leaveRow(null), { shown: false, tag: '' })
+check('the row is under Tools, where everybody can see it, not under Dev',
+  [html.indexOf('data-pane="tools"') < html.indexOf('id="leaveTestBuildTool"'), html.indexOf('id="leaveTestBuildTool"') < html.indexOf('data-pane="dev"')],
+  [true, true])
 
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exitCode = failed === 0 ? 0 : 1

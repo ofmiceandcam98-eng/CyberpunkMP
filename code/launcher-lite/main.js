@@ -2202,9 +2202,9 @@ async function installEverything (onProgress = () => {}) {
     throw new Error(
       `You are on test build ${activeTestTag}. Install everything puts the public release ` +
       'on, which cannot connect to the test server - so nothing was changed.\n\n' +
-      'To move to a newer test build: Settings > Dev > Test builds > Install.\n' +
-      'To deliberately return to the public release: Settings > Dev > Test builds > Restore.\n' +
+      'To move to a newer test build: Settings > Dev > Test builds > Install. ' +
       'The Dev tab shows once you are signed in with the dev role.\n' +
+      'To return to the public release: Settings > Tools > Return to the public release.\n' +
       'To rebuild from scratch: Settings > Remove > "Remove the mod", then Settings > Tools > "Install everything".'
     )
   }
@@ -2648,18 +2648,18 @@ async function applyUpdate (onProgress = () => {}) {
   // silently reinstall the public RELEASE over it. Measured 2026-09-10: a dev on a test
   // build pressed the big Update button, got the release (whose protocol cannot
   // handshake the test server), and the only symptom was a bare "can't connect" that
-  // read as a server fault. The deliberate ways off a test build are both under
-  // Settings > Dev > Test builds: Install (to move between test builds) and Restore (to
-  // return to the release). Both say what they are doing. Update must not be a third, silent one.
+  // read as a server fault. The deliberate ways off a test build are
+  // Settings > Dev > Test builds > Install (to move between test builds) and
+  // Settings > Tools > Return to the public release. Both say what they are doing. Update must not be a third, silent one.
   const activeTestTag = loadSettings().testBuildTag
   if (activeTestTag) {
     launcherLog(`update refused: test build ${activeTestTag} is installed - Update would replace it with the release`)
     throw new Error(
       `You are on test build ${activeTestTag}. Update installs the public release, ` +
       'which cannot connect to the test server - so nothing was changed.\n\n' +
-      'To move to a newer test build: Settings > Dev > Test builds > Install.\n' +
-      'To deliberately return to the public release: Settings > Dev > Test builds > Restore.\n' +
-      'The Dev tab shows once you are signed in with the dev role.'
+      'To move to a newer test build: Settings > Dev > Test builds > Install. ' +
+      'The Dev tab shows once you are signed in with the dev role.\n' +
+      'To return to the public release: Settings > Tools > Return to the public release.'
     )
   }
 
@@ -6304,7 +6304,7 @@ ipcMain.handle('system:checkup', async () => {
           ? 'all six present'
           : `${stale.join(', ')} not confirmed at the versions this release pins - ` +
             (loadSettings().testBuildTag
-              ? 'a test build leaves these alone; Settings > Dev > Test builds > Restore, then Update'
+              ? 'a test build leaves these alone; Settings > Tools > Return to the public release, then Update'
               : 'press Update'))
     }
   }
@@ -6862,6 +6862,49 @@ ipcMain.handle('prerelease:restore', async () => {
   return restoreShippedMod()
 })
 
+ipcMain.handle('testbuild:leave', () => leaveTestBuild())
+
+/**
+ * Off a test build and back to the public release, for whoever is on one.
+ *
+ * WHY THIS IS NOT BEHIND THE DEV ROLE. Installing a test build is: they are for the people
+ * testing. But on a test build Update and Install everything refuse, and the one way back
+ * was Restore in the Dev tab - which is on the page only for somebody the launcher
+ * currently sees as a dev. A sign-in that has run out, or a role lookup that failed with
+ * nothing cached, and there was no way off at all (zeldfep, 2026-12-08: "yes build it").
+ *
+ * Putting the public release back installs nothing a player cannot already get, so it
+ * needs no role. It does need a deliberate yes: the public release cannot connect to the
+ * test server, and getting onto a test build again DOES need the role. So this asks first,
+ * says both, and does nothing at all for somebody who is not on a test build.
+ */
+async function leaveTestBuild () {
+  const tag = loadSettings().testBuildTag
+  if (!tag) {
+    return { ok: false, error: 'You are not on a test build - the public release is what is installed.' }
+  }
+
+  const choice = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: ['Return to the public release', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Return to the public release',
+    message: 'Replace the test build with the public release?',
+    detail:
+      `You are on test build ${tag}.\n\n` +
+      'The public release cannot connect to the test server, and getting onto a test ' +
+      'build again needs the dev role.\n\n' +
+      'Your game, your saves and your other mods are left alone.'
+  })
+
+  if (choice.response !== 0) return { ok: false, cancelled: true }
+
+  launcherLog(`leaving test build ${tag} for the public release`)
+  return restoreShippedMod()
+}
+
 /**
  * Puts the public release back over a test build. The way off a test build.
  *
@@ -6983,8 +7026,8 @@ async function restoreShippedMod () {
     if (!existsSync(backupPath)) {
       return {
         ok: false,
-        error: `Could not fetch the public release (${fetchProblem}) and no local backup exists - ` +
-               'try again in a minute, or use Reinstall mod files.'
+        error: `Could not fetch the public release (${fetchProblem}) and no local backup exists. ` +
+               'Try again in a minute. You are still on the test build.'
       }
     }
 

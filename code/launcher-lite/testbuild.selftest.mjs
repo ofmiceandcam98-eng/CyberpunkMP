@@ -194,8 +194,10 @@ const said = (result) => String(result.error || '')
   const r = restore({ github: 'down' })
   const result = await r.run()
   check('GitHub down and no backup: says what stopped the fetch, and that there is no backup',
-    [result.ok, result.error], [false, 'Could not fetch the public release (GitHub is not answering right now) and no local backup exists - try again in a minute, or use Reinstall mod files.'])
+    [result.ok, result.error], [false, 'Could not fetch the public release (GitHub is not answering right now) and no local backup exists. Try again in a minute. You are still on the test build.'])
   check('and the test-build mark stays', stillOnTestBuild(r), true)
+  // "Reinstall mod files" IS Install everything, which refuses on a test build.
+  check('and it does not send them to a button that would refuse them', /Reinstall|Install everything/.test(said(result)), false)
 }
 
 {
@@ -280,6 +282,79 @@ function remover ({ gameRunning = false, confirm = 1 } = {}) {
 }
 
 check('uninstallMod does not name tasklist', /tasklist/.test(grab('uninstallMod').replace(/^\s*\/\/.*$/gm, '')), false)
+
+// ---------------------------------------------------------------------------
+// Part 3 - anybody on a test build can go back to the public release.
+//
+// Restore is in the Dev tab, which is on the page only for somebody the launcher currently
+// sees as a dev. With a sign-in that had run out, or a role lookup that failed, Update and
+// Install everything refused and there was no way off a test build at all.
+
+function leaver ({ tag = 'v0.3.128-worldstate-test.106', answer = 0, restored = { ok: true, source: 'latest release payload' } } = {}) {
+  const asked = []
+  const log = []
+  let restores = 0
+
+  // isAdmin is deliberately NOT here: a function that asks it throws a ReferenceError.
+  const deps = {
+    loadSettings: () => ({ testBuildTag: tag }),
+    dialog: { showMessageBox: async (_window, options) => { asked.push(options); return { response: answer } } },
+    mainWindow: null,
+    launcherLog: (line) => log.push(line),
+    restoreShippedMod: async () => { restores++; return restored }
+  }
+
+  const { leaveTestBuild } = lift(['leaveTestBuild'], deps)
+  // A throw - asking for a role that is not in scope here, say - reads as a failed check.
+  const run = async () => {
+    try { return await leaveTestBuild() } catch (err) { return { ok: false, error: `threw ${err.name}: ${err.message}` } }
+  }
+  return { run, asked, log, restores: () => restores }
+}
+
+{
+  const l = leaver()
+  const result = await l.run()
+  check('on a test build, with no dev role anywhere in sight: yes puts the public release back',
+    [result, l.restores()], [{ ok: true, source: 'latest release payload' }, 1])
+  // Nothing asked at all must read as failed checks here, not stop the file.
+  const question = l.asked[0] || {}
+  const detail = String(question.detail || '')
+  check('it asked first, with Cancel as the answer a stray Enter gives',
+    [l.asked.length, question.buttons, question.defaultId, question.cancelId],
+    [1, ['Return to the public release', 'Cancel'], 1, 1])
+  check('the question names the build and says what it costs',
+    [detail.includes('v0.3.128-worldstate-test.106'), detail.includes('cannot connect to the test server'),
+      detail.includes('needs the dev role')], [true, true, true])
+  check('and the log says what was done', l.log, ['leaving test build v0.3.128-worldstate-test.106 for the public release'])
+}
+
+{
+  const l = leaver({ answer: 1 })
+  check('Cancel changes nothing', [await l.run(), l.restores()], [{ ok: false, cancelled: true }, 0])
+}
+
+{
+  const l = leaver({ tag: null })
+  const result = await l.run()
+  check('not on a test build: nothing is asked and nothing is restored',
+    [result.ok, said(result), l.asked.length, l.restores()],
+    [false, 'You are not on a test build - the public release is what is installed.', 0, 0])
+}
+
+{
+  const l = leaver({ restored: { ok: false, error: 'Close Cyberpunk 2077 first - the game is holding the mod files open.' } })
+  check("a restore that fails comes back with restore's own reason",
+    await l.run(), { ok: false, error: 'Close Cyberpunk 2077 first - the game is holding the mod files open.' })
+}
+
+check('leaveTestBuild never asks for the dev role', /isAdmin/.test(grab('leaveTestBuild')), false)
+check('the window can reach it', [
+  /ipcMain\.handle\('testbuild:leave', \(\) => leaveTestBuild\(\)\)/.test(source),
+  /leaveTestBuild: \(\) => ipcRenderer\.invoke\('testbuild:leave'\)/.test(readFileSync(path.join(here, 'preload.mjs'), 'utf8'))
+], [true, true])
+check('installing a test build still needs the dev role',
+  /ipcMain\.handle\('prerelease:install', async \(_event, tag\) => \{\s+if \(!isAdmin\(\)\) return/.test(source), true)
 
 console.log(`${passed} passed, ${failed} failed`)
 if (failed) {
