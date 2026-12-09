@@ -615,11 +615,15 @@ if (-not $SkipTests) {
         #   testbuild.selftest.mjs   the ways off a test build: Remove mod was blocked by a
         #                            dead game's leftover process, and Restore reported a
         #                            file it could not write as a download that failed.
+        #   menupaths.selftest.mjs   a message that sends somebody to a place in Settings
+        #                            names a tab and a tool that exist: five messages sent a
+        #                            stuck player to "Tools > Test builds", which had moved.
         $launcherTests = @(
             (Join-Path $launcherDir "require.selftest.mjs"),
             (Join-Path $launcherDir "undeclared.selftest.mjs"),
             (Join-Path $launcherDir "session.selftest.mjs"),
-            (Join-Path $launcherDir "testbuild.selftest.mjs")
+            (Join-Path $launcherDir "testbuild.selftest.mjs"),
+            (Join-Path $launcherDir "menupaths.selftest.mjs")
         )
 
         if (-not (Test-Path (Join-Path $launcherDir "node_modules"))) {

@@ -394,7 +394,7 @@ function queueNotifyInstalled (modId, result) {
   runModQueue()
 }
 
-// Settings > "Direct install from Nexus": every mod on the server's list that is
+// Settings > Tools > "Direct install from Nexus": every mod on the server's list that is
 // missing here, queued in dependency order and downloaded ONE AT A TIME - frameworks
 // first, visibly, in the queue under the mod list.
 ipcMain.handle('mods:installMissing', async () => {
@@ -898,8 +898,8 @@ function saveSettings (patch) {
 /**
  * The push-to-talk key, moved off V once for anyone the old default put there.
  *
- * The default used to be IK_V - the game's vehicle-summon key - and the Settings > Voice
- * page saves the WHOLE voice block whenever any control changes, a volume slider included.
+ * The default used to be IK_V - the game's vehicle-summon key - and the Voice tab of
+ * Settings saves the WHOLE voice block whenever any control changes, a volume slider included.
  * So most people who ever opened that page have IK_V saved explicitly, not as a default,
  * and changing the default alone would never reach them.
  *
@@ -2202,9 +2202,10 @@ async function installEverything (onProgress = () => {}) {
     throw new Error(
       `You are on test build ${activeTestTag}. Install everything puts the public release ` +
       'on, which cannot connect to the test server - so nothing was changed.\n\n' +
-      'To move to a newer test build: Tools > Test builds > Install.\n' +
-      'To deliberately return to the public release: Tools > Test builds > Restore.\n' +
-      'To rebuild from scratch: Settings > Remove mod, then Install everything.'
+      'To move to a newer test build: Settings > Dev > Test builds > Install.\n' +
+      'To deliberately return to the public release: Settings > Dev > Test builds > Restore.\n' +
+      'The Dev tab shows once you are signed in with the dev role.\n' +
+      'To rebuild from scratch: Settings > Remove > "Remove the mod", then Settings > Tools > "Install everything".'
     )
   }
 
@@ -2647,17 +2648,18 @@ async function applyUpdate (onProgress = () => {}) {
   // silently reinstall the public RELEASE over it. Measured 2026-09-10: a dev on a test
   // build pressed the big Update button, got the release (whose protocol cannot
   // handshake the test server), and the only symptom was a bare "can't connect" that
-  // read as a server fault. The deliberate ways off a test build are Tools > Test
-  // builds (to move between test builds) and Restore (to return to the release) - both
-  // say what they are doing. Update must not be a third, silent one.
+  // read as a server fault. The deliberate ways off a test build are both under
+  // Settings > Dev > Test builds: Install (to move between test builds) and Restore (to
+  // return to the release). Both say what they are doing. Update must not be a third, silent one.
   const activeTestTag = loadSettings().testBuildTag
   if (activeTestTag) {
     launcherLog(`update refused: test build ${activeTestTag} is installed - Update would replace it with the release`)
     throw new Error(
       `You are on test build ${activeTestTag}. Update installs the public release, ` +
       'which cannot connect to the test server - so nothing was changed.\n\n' +
-      'To move to a newer test build: Tools > Test builds > Install.\n' +
-      'To deliberately return to the public release: Tools > Test builds > Restore.'
+      'To move to a newer test build: Settings > Dev > Test builds > Install.\n' +
+      'To deliberately return to the public release: Settings > Dev > Test builds > Restore.\n' +
+      'The Dev tab shows once you are signed in with the dev role.'
     )
   }
 
@@ -3949,7 +3951,7 @@ async function launchGame () {
     if (password) args.push(`--server-password=${password}`)
   }
 
-  // Voice preferences, chosen in Settings > Voice and handed over at launch.
+  // Voice preferences, chosen in Settings > Voice, and handed over at launch.
   //
   // Passed as arguments because that is how the mod already receives its configuration -
   // the same path -ip and -port take - rather than inventing a config file and a watcher
@@ -6000,7 +6002,7 @@ ipcMain.handle('launcher:uninstall', async () => {
   return { ok: true }
 })
 
-// Settings > Deep clean: the same manifest sweep the uninstaller runs, minus what a
+// Settings > Tools > Deep clean: the same manifest sweep the uninstaller runs, minus what a
 // working install needs (its own data folder, its own registry row, live shortcuts).
 // Everything it finds is by definition wreckage from OLD installs - the exact debris
 // behind "fresh install fails": stale data folders under previous names, ghost rows
@@ -6302,7 +6304,7 @@ ipcMain.handle('system:checkup', async () => {
           ? 'all six present'
           : `${stale.join(', ')} not confirmed at the versions this release pins - ` +
             (loadSettings().testBuildTag
-              ? 'a test build leaves these alone; Tools > Test builds > Restore, then Update'
+              ? 'a test build leaves these alone; Settings > Dev > Test builds > Restore, then Update'
               : 'press Update'))
     }
   }

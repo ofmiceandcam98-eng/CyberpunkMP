@@ -3083,7 +3083,7 @@
       // bouncing devs off the build that matches the test server - and this side never
       // heard. So every test build wore a big orange Update that could only print a refusal
       // (zeldfep, 2026-11-02, on test.78 with test.79 out: "whats up with this update
-      // button"). The deliberate way back is Tools > Test builds > Restore, which says so.
+      // button"). The deliberate way back is Settings > Dev > Test builds > Restore, which says so.
       if (updateState.testBuildTag) {
         const short = (tag) => String(tag).replace(/^.*-(test\.\d+)$/, '$1')
         text.textContent = 'Test build - ' + updateState.testBuildTag +
@@ -4487,7 +4487,7 @@
       // application. Say so plainly and open the page that does work.
       await window.launcher.openLink('nexusApi')
       setStatus('Nexus would not approve the one-click sign-in, so your API key page is open - '
-        + 'copy the key into Settings > Dev.', 'error')
+        + 'copy the key into Settings > Tools > Nexus Mods account.', 'error')
     } catch (err) {
       setStatus('Could not reach Nexus: ' + err.message, 'error')
     } finally {
@@ -5626,7 +5626,7 @@
     readout.classList.remove('error')
 
     // On a test build the button only shows when a newer one exists, and installs THAT -
-    // the same path and the same loud DevInstall-symlink warning as Tools > Test builds.
+    // the same path and the same loud DevInstall-symlink warning as Settings > Dev > Test builds.
     if (updateState?.testBuildTag && newerTestBuild) {
       setStatus('Downloading ' + newerTestBuild + '...')
       const installed = await window.launcher.prereleaseInstall(newerTestBuild)
