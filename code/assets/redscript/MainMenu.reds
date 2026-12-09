@@ -227,6 +227,33 @@ public func MpEnterWithCharacter() -> Void {
     if network.HasCharacter() {
         MpCsLog(s"playing as '\(network.GetCharacterName())' (level \(network.GetCharacterLevel()))");
 
+        /*
+         * SAY WHICH CHARACTER, when the server has none active.
+         *
+         * HasCharacter is true whenever the roster has ANY character: with no active row it
+         * falls back to the first one (NetworkWorldSystem::AdoptRoster, characters[0]). The
+         * server does not fall back. It spawns whatever slot is active, and an EMPTY active
+         * slot is a brand-new character.
+         *
+         * Measured 2026-12-08, zeldfep, test.116: an accidental NEW CHARACTER left slot 2
+         * active and empty. The selector opened with the caret on Pajeet (MpCsActiveSlot
+         * picks the first occupied slot when none is active), so a click on Pajeet hit the
+         * card the caret was already on, MpCsAct entered, and nothing ever sent a select:
+         * SelectCharacterSlot only goes out when the caret MOVES. The client said "playing as
+         * 'Pajeet'" and the server placed a new arrival, twice in a row.
+         *
+         * Only when nothing is active, so this never overrides a choice the server already
+         * holds. The caret's slot if it is on a character (what the player clicked), else the
+         * first occupied one (the same row HasCharacter is describing). The request rides the
+         * same connection ahead of the spawn, so the server has switched before anybody
+         * arrives.
+         */
+        if !this.MpCsRosterHasActive() {
+            let slot = this.MpCsRosterIndex(this.m_csCursor) >= 0 ? this.m_csCursor : this.MpCsActiveSlot();
+            MpCsLog(s"the server has no active character - selecting slot \(slot + 1) before entering");
+            network.SelectCharacterSlot(slot);
+        }
+
         // An existing character is NOT a new one, whatever was clicked before. A click on a
         // slot that only looked empty (the roster had not arrived yet) arms NEW CHARACTER, and
         // left armed it retired the character at spawn and saved the body into an empty slot -

@@ -2562,6 +2562,32 @@ public func MpCsActiveSlot() -> Int32 {
     return first >= 0 ? first : 0;
 }
 
+/**
+ * Whether the server has marked any roster row active. False means the account's active slot
+ * is EMPTY, so entering without a select would spawn a brand-new character - see
+ * MpEnterWithCharacter.
+ */
+@addMethod(SingleplayerMenuGameController)
+public func MpCsRosterHasActive() -> Bool {
+    let network = GameInstance.GetNetworkWorldSystem();
+
+    if !IsDefined(network) {
+        return false;
+    }
+
+    let i = 0u;
+
+    while i < network.GetRosterCount() {
+        if network.IsRosterActive(i) {
+            return true;
+        }
+
+        i += 1u;
+    }
+
+    return false;
+}
+
 // ============================================================================ the click map
 //
 // WHERE THE CLICKS ACTUALLY GO, DRAWN ON THE SCREEN. zeldfep, 2026-09-08: "how about you let
