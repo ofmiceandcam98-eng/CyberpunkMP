@@ -634,7 +634,16 @@ if (-not $SkipTests) {
                 (Join-Path $launcherDir "manifest.selftest.mjs"),
                 (Join-Path $launcherDir "prereq.selftest.mjs"),
                 (Join-Path $launcherDir "renderer.selftest.mjs"),
-                (Join-Path $PSScriptRoot "tests\launcher_buttons_test.mjs")
+                (Join-Path $PSScriptRoot "tests\launcher_buttons_test.mjs"),
+                # The manifest tooling signs what every launcher trusts, and sign/verify load
+                # tweetnacl from the launcher's node_modules - hence this list.
+                #   selftest.cjs          the generator's refusals and the sign/verify pair. It
+                #                         existed for months and no gate ran it.
+                #   regate.selftest.cjs   moving the game gate on the PUBLISHED manifest changes
+                #                         the gate and the version and nothing else, never
+                #                         publishes a downgrade, and cannot upload from a test.
+                (Join-Path $PSScriptRoot "manifest\selftest.cjs"),
+                (Join-Path $PSScriptRoot "manifest\regate.selftest.cjs")
             )
         }
 
