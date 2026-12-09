@@ -2507,6 +2507,11 @@ portability stays unverifiable locally.
   only identity that survives tag-clobbering).
 - **Manifest**: `manifestVersion` date.serial, monotonic client-side, THE client-facing
   environment identity once live.
+- **Game version gate**: `game.supportedVersion` + `game.enforce` in
+  `publish/manifest-source.json`; the launcher reads them from the PUBLISHED manifest, so a
+  patch is blocked or blessed with no ship: `node tools/manifest/regate.cjs` (dry run), then
+  `--publish` - its header is the procedure. `block` has no test-build exception; an armed
+  server must take the new manifest in the same sitting.
 - **Server**: status API `ManifestVersion`/`Release` (empty = migration).
 
 
