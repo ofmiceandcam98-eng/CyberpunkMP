@@ -12,8 +12,31 @@
 
 using namespace Red;
 
-constexpr auto CreateHandle_CharacterCustomizationState = Core::RawFunc<2710710832UL, 
-    Handle<game::ui::CharacterCustomizationState> * (*)(Handle<game::ui::CharacterCustomizationState> *)>();
+// Patch 2.51 was built with settings that fold small functions into their callers, and six
+// wrappers this header bound by address hash stopped existing as functions. What each did was
+// read from the 2.5 build. Three are still used and are written out below, each where its
+// binding was. Three had no caller left in the client and are gone:
+//   GetGameSettings (394336209)      read a pointer out of the data symbol 3520602256
+//   EvalArrayTweakDBID (523315084)   4049870102 on the value, then TweakDB's flat buffer plus the
+//                                    offset in the id's last three bytes
+//   ResolveVisualTags (1337337421)   a loop joining an item's visual tag names into a string
+
+// A new, empty customization state.
+//
+// The game's wrapper (2710710832) allocated the state's 0x110 bytes, ran its constructor on them
+// and wrapped the result in a handle. Creating the instance through its RTTI class does the same
+// three things and names no address at all.
+inline Handle<game::ui::CharacterCustomizationState>* CreateHandle_CharacterCustomizationState(
+    Handle<game::ui::CharacterCustomizationState>* apOut)
+{
+    using State = game::ui::CharacterCustomizationState;
+
+    auto* pClass = Red::GetClass(State::NAME);
+    auto* pState = pClass ? static_cast<State*>(pClass->CreateInstance()) : nullptr;
+
+    *apOut = pState ? Handle<State>(pState) : Handle<State>();
+    return apOut;
+}
 
 
 constexpr auto CharacterCustomizationState_InitFromPreset = Core::RawFunc<1993027039UL, 
@@ -25,9 +48,6 @@ constexpr auto CharacterCustomizationState_Serialize = Core::RawFunc<108403442UL
 // constexpr auto gameTransactionSystem_AddItemToSlot = Core::RawFunc<56564470UL, 
 //     void (*)(game::TransactionSystem *, const AddItemToSlotContext *)>();
 
-constexpr auto GetGameSettings = Core::RawFunc<394336209UL, 
-    ink::GameSettingsResource const * (*)(void)>();
-
 // constexpr auto ItemID_SetUniqueCounterValue = Core::RawFunc<1713639304UL, void (*)(ItemID *)>();
 
 constexpr auto ItemID_Create = Core::RawFunc<3020231866UL, ItemID * (*)(ItemID *, TweakDBID, int64_t seed)>();
@@ -35,11 +55,19 @@ constexpr auto ItemID_Create = Core::RawFunc<3020231866UL, ItemID * (*)(ItemID *
 constexpr auto GetItemRecord = Core::RawFunc<3236045910UL, 
     Handle<game::data::Item_Record> * (Handle<game::data::Item_Record>::*)(TweakDBID)>();
 
-constexpr auto GetPlacementSlot = Core::RawFunc<1934369954UL, 
-    Handle<game::data::AttachmentSlot_Record> * (game::data::Item_Record::*)(Handle<game::data::AttachmentSlot_Record> *, int32_t)>();
-
-constexpr auto EvalArrayTweakDBID = Core::RawFunc<523315084UL, 
-    DynArray<TweakDBID> const & (game::data::Val::*)(void)>();
+// The record of the slot an item goes in.
+//
+// The game's wrapper (1934369954) evaluated the record's placementSlots array at this+0x268 and
+// looked the chosen entry up. The record answers the same question through RTTI:
+// GetPlacementSlotsItemHandle is the function the game's own scripts call, and asking by name
+// uses no address and no field offset. A record without that slot leaves the handle empty.
+inline Handle<game::data::AttachmentSlot_Record>* GetPlacementSlot(
+    game::data::Item_Record* apRecord, Handle<game::data::AttachmentSlot_Record>* apOut, int32_t aIndex)
+{
+    *apOut = Handle<game::data::AttachmentSlot_Record>();
+    Red::CallVirtual(apRecord, "GetPlacementSlotsItemHandle", *apOut, aIndex);
+    return apOut;
+}
 
 constexpr auto EvalCName = Core::RawFunc<3648983380UL, 
     CName const & (game::data::Val::*)(void)>();
@@ -47,11 +75,20 @@ constexpr auto EvalCName = Core::RawFunc<3648983380UL,
 constexpr auto ResolveSuffix = Core::RawFunc<4124714348UL, 
     CString * (*)(void *, CString *, Handle<game::data::Item_Record> &, bool isMale)>();
 
-constexpr auto ResolveVisualTags = Core::RawFunc<1337337421UL, 
-    CString * (*)(CName, CString *, Handle<game::data::Item_Record> &)>();
+// The appearance suffix the game works out for an item on a body.
+//
+// The game's wrapper (3029088864) did one thing before calling the function that does the work:
+// it took the record out of its handle. That function is still here under the hash it had on
+// 2.5, which also means its parameters have not changed - the hash is its decorated name.
+inline CString* GetItemAppearanceName(CString* apOut, Handle<game::Object> const& aOwner, Handle<game::Object> const& aTarget,
+                                      Handle<game::data::Item_Record> const& aRecord, ItemID const& aItem)
+{
+    static Core::RawFunc<63057648UL, void (*)(CString*, Handle<game::Object> const&, Handle<game::Object> const&,
+                                               game::data::Item_Record*, ItemID const&)> Resolve;
 
-constexpr auto GetItemAppearanceName = Core::RawFunc<3029088864UL, 
-    CString * (*)(CString *, Handle<game::Object> const &, Handle<game::Object> const &, Handle<game::data::Item_Record> const &, ItemID const &)>();
+    Resolve(apOut, aOwner, aTarget, aRecord.instance, aItem);
+    return apOut;
+}
 
 template <class T>
 struct Span 

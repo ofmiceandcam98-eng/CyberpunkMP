@@ -19,6 +19,84 @@
 #include "App/World/FlecsThread.h"
 
 
+// The two vehicle operations below were functions of the game until patch 2.51, and the client
+// called them by address hash (4039776020 and 1585713002). 2.51 was built with settings that fold
+// functions this small into their callers, so neither exists to call any more. Each is written
+// out here as what it did: read from the 2.5 build, then confirmed in 2.51's code, where every
+// caller of the routine each one ended in carries the same instructions right before the call.
+//
+// The routines they end in are still bound by hash, so a patch that removes one stops the game
+// with RED4ext's own message rather than going wrong quietly. The FIELD OFFSETS have no such
+// alarm: tools/game-derived.json lists this file, which fails Verify when the supported game
+// version moves until somebody has looked again.
+
+// Whether the player is the one driving, as the vehicle itself records it.
+//
+//     mov byte ptr [vehicle+0A41h], flag
+//     jmp <2675642644>              ; takes the vehicle alone and reads the flag back from it
+static void SetIsPlayerControlled(Red::vehicle::BaseObject* apVehicle, bool aControlled)
+{
+    static constexpr uintptr_t kIsPlayerControlled = 0xA41;
+    static_assert(sizeof(Red::vehicle::BaseObject) > kIsPlayerControlled, "the flag lies inside the vehicle");
+
+    static Core::RawFunc<2675642644UL, void (*)(Red::vehicle::BaseObject*)> ApplyPlayerControl;
+
+    if (!apVehicle)
+        return;
+
+    *reinterpret_cast<bool*>(reinterpret_cast<uintptr_t>(apVehicle) + kIsPlayerControlled) = aControlled;
+    ApplyPlayerControl(apVehicle);
+}
+
+// Whether physics may move the vehicle. "Kinematic" is done with mass: the body is told to use
+// an alternative chassis mass of 100000, which nothing in the world can push, and the routine at
+// the end recomputes its mass from that.
+//
+//     physics = [vehicle+2D0h]            ; nothing to do without one
+//     body    = [[physics+60h]+2D8h]      ; the rigid body of the vehicle the physics belongs to
+//     on:   [body+1B4h] = 100000.0, [body+1B8h] = 1
+//     off:  [body+1B8h] = 0
+//     call <4183691991>(body)
+static void SetKinematic(Red::vehicle::BaseObject* apVehicle, bool aKinematic)
+{
+    using Red::vehicle::BaseObject;
+    using Red::vehicle::RigidBody;
+
+    // The SDK names the vehicle's and the body's fields; these pin its names to the offsets that
+    // were measured in the game's code.
+    static_assert(offsetof(BaseObject, suspension) == 0x2D0 && offsetof(BaseObject, rigidBody) == 0x2D8);
+    static_assert(offsetof(RigidBody, alternativeChassisMass) == 0x1B4);
+    static_assert(offsetof(RigidBody, usesAlternativeChassisMass) == 0x1B8);
+
+    // The physics object's owner is read raw. The SDK's SuspensionBase has a field for it, "parent",
+    // marked 0x60 in a comment - but the struct as declared does not put it there (the same pin on
+    // it fails to compile), so going through the SDK's name would read the wrong eight bytes.
+    static constexpr uintptr_t kPhysicsOwner = 0x60;
+
+    static constexpr float kImmovableMass = 100000.0f;
+    static Core::RawFunc<4183691991UL, void (*)(RigidBody*)> UpdateMass;
+
+    // The game checks the first of these and trusts the rest. A vehicle caught half built is not
+    // worth a crash here, so all three are checked.
+    const auto physics = apVehicle ? reinterpret_cast<uintptr_t>(apVehicle->suspension) : 0;
+    auto* pOwner = physics ? *reinterpret_cast<BaseObject**>(physics + kPhysicsOwner) : nullptr;
+    auto* pBody = pOwner ? pOwner->rigidBody : nullptr;
+    if (!pBody)
+        return;
+
+    if (aKinematic)
+    {
+        pBody->alternativeChassisMass = kImmovableMass;
+        pBody->usesAlternativeChassisMass = 1;
+    }
+    else
+    {
+        pBody->usesAlternativeChassisMass = 0;
+    }
+
+    UpdateMass(pBody);
+}
+
 // Puts a network vehicle fully under remote control: no local player input, no local
 // physics. Interpolation drives these with ForceMoveTo, so a live rigid body here is not
 // just wasted work - a network copy spawns at the same transform as the local world's own
@@ -32,10 +110,7 @@ static void MakeRemoteDriven(const Red::Handle<Red::vehicle::WheeledBaseObject>&
     if (!aVehicle)
         return;
 
-    // called from vehicle::actions::DriveAction::OnStart
-    static Core::RawFunc<4039776020UL, void (*)(Red::vehicle::BaseObject*, bool)> SetIsPlayerControlled;
     static Core::RawFunc<1620777158UL, void (*)(Red::vehicle::BaseObject*, uint32_t)> SetFlags;
-    static Core::RawFunc<1585713002UL, void (*)(Red::vehicle::BaseObject*, bool)> SetKinematic;
 
     // Step logging bisects a native crash in this path: the last line printed before
     // silence names the killer. Cheap, and this path runs a handful of times per session.
@@ -64,9 +139,6 @@ static void MakeLocallyDriven(const Red::Handle<Red::vehicle::WheeledBaseObject>
 {
     if (!aVehicle)
         return;
-
-    static Core::RawFunc<4039776020UL, void (*)(Red::vehicle::BaseObject*, bool)> SetIsPlayerControlled;
-    static Core::RawFunc<1585713002UL, void (*)(Red::vehicle::BaseObject*, bool)> SetKinematic;
 
     SetKinematic(aVehicle, false);
     SetIsPlayerControlled(aVehicle, true);

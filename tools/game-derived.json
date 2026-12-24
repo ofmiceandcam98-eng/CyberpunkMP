@@ -44,6 +44,13 @@
       "ours": "upstream's 'Update types for patch 2.5' with the CyberpunkMP hand-decoded engine structures merged in",
       "stale": "every engine structure the client reads by layout comes from here. Built against the wrong patch it reads the wrong bytes: crashes, or values that are quietly wrong.",
       "refresh": "vendor/RED4ext.SDK/NCO-PROVENANCE.md: diff this tree against the upstream base it names, take upstream's update for the new patch, and re-check each decode it lists as ours or unverified."
+    },
+    {
+      "path": "code/client/App/World/VehicleSystem.cpp",
+      "takenFrom": "2.5",
+      "ours": "SetIsPlayerControlled and SetKinematic, written out from the game's own instructions: the driver flag at vehicle+0xA41, and the rigid body's alternative chassis mass at +0x1B4 and +0x1B8, reached through vehicle+0x2D0, +0x60 and +0x2D8. Read in the 2.5 exe and found unchanged in the 2.51 exe on 2026-12-09.",
+      "stale": "these two were functions of the game until 2.51 folded them into their callers, so nothing fails by itself when a patch moves a field. The client would write a driver flag and a mass into whatever now sits at those offsets of every networked vehicle: cars that never hand over, cars that explode on entry, or a crash.",
+      "refresh": "disassemble the patched exe and read the instructions before each direct call to the two routines the file still binds, address hashes 2675642644 and 4183691991. Every caller carries the store this file makes: compare the offsets with the two functions at the top of the file, and with the static_asserts in SetKinematic."
     }
   ],
 
