@@ -34,7 +34,7 @@
 
   "game": {
     "id": "cyberpunk2077",
-    "supportedVersion": "2.5",
+    "supportedVersion": "2.51",
     "enforce": "warn"
   },
 

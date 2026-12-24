@@ -40,10 +40,16 @@ void Initialize()
 #include "App/Application.h"
 #include "App/World/NetworkWorldSystem.h"
 
-// The game version this build has actually been tested against. Bump when the mod
-// is verified on a newer patch.
+// The game version this build is matched to. Bump when the mod is verified on a newer patch.
+//
+// The loader hands over the exe's product version in three parts, and the game's own name for
+// a patch runs the last two together: 2.31 arrives as 2.3.1, 2.5 as 2.5.0, 2.51 as 2.5.1. The
+// third part was never compared, so 2.5 and 2.51 looked like the same game here - and they are
+// not: 2.51 was rebuilt with a quarter fewer functions, and the SDK this is compiled against
+// carries 2.51's structures.
 constexpr uint8_t kSupportedGameMajor = 2;
 constexpr uint16_t kSupportedGameMinor = 5;
+constexpr uint32_t kSupportedGamePatch = 1;
 
 RED4EXT_C_EXPORT bool Main(RED4ext::v1::PluginHandle aHandle, RED4ext::v1::EMainReason aReason, const RED4ext::v1::Sdk* aSdk)
 {
@@ -61,15 +67,19 @@ RED4EXT_C_EXPORT bool Main(RED4ext::v1::PluginHandle aHandle, RED4ext::v1::EMain
         if (aSdk->runtime)
         {
             const auto& v = *aSdk->runtime;
-            aSdk->logger->InfoF(aHandle, "Game version %u.%u.%u", v.major, v.minor, v.patch);
+            // Printed the way the game names its patches, so the log reads 2.51 and not 2.5.1.
+            aSdk->logger->InfoF(aHandle, "Game version %u.%u%u", static_cast<uint32_t>(v.major),
+                                static_cast<uint32_t>(v.minor), static_cast<uint32_t>(v.patch));
 
-            if (v.major != kSupportedGameMajor || v.minor != kSupportedGameMinor)
+            if (v.major != kSupportedGameMajor || v.minor != kSupportedGameMinor || v.patch != kSupportedGamePatch)
             {
                 aSdk->logger->WarnF(aHandle,
-                                    "CyberpunkMP was tested against game %u.%u - you are on %u.%u. "
+                                    "CyberpunkMP is matched to game %u.%u%u - you are on %u.%u%u. "
                                     "If the game refuses to start with script validation errors, "
                                     "this mismatch is the likely cause.",
-                                    kSupportedGameMajor, kSupportedGameMinor, v.major, v.minor);
+                                    static_cast<uint32_t>(kSupportedGameMajor), static_cast<uint32_t>(kSupportedGameMinor),
+                                    kSupportedGamePatch, static_cast<uint32_t>(v.major), static_cast<uint32_t>(v.minor),
+                                    static_cast<uint32_t>(v.patch));
             }
         }
 

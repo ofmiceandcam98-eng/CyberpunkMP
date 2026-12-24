@@ -1,6 +1,6 @@
 ================================================================================
   Night City Online  -  a multiplayer build of CyberpunkMP
-  For Cyberpunk 2077 patch 2.5
+  For Cyberpunk 2077 patch 2.51
 ================================================================================
 
   Discord:  https://discord.gg/M9NSWsndC7
@@ -27,7 +27,7 @@
   0. BEFORE YOU START
 --------------------------------------------------------------------------------
 
-  * You need Cyberpunk 2077 on PC, patch 2.5. Steam, GOG and Epic all work.
+  * You need Cyberpunk 2077 on PC, patch 2.51. Steam, GOG and Epic all work.
     Check your version at the bottom-left of the main menu.
 
   * BACK UP YOUR GAME FOLDER, or at least these subfolders:
@@ -199,7 +199,7 @@
   CyberpunkMP itself is the work of Tilted Phoques and contributors:
       https://github.com/tiltedphoques/CyberpunkMP
 
-  This package is an unofficial build for game patch 2.5, plus the fixes needed
+  This package is an unofficial build for game patch 2.51, plus the fixes needed
   to make it run on that patch. It is not released by Tilted Phoques.
 
   The "prerequisites" folder redistributes six independent mods, unmodified.
