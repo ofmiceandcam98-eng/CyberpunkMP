@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include <RED4ext/Callback.hpp>
+#include <RED4ext/IO/IOContext.hpp>
 #include <RED4ext/JobQueue.hpp>
 #include <RED4ext/Memory/Allocators.hpp>
 #include <RED4ext/Memory/SharedPtr.hpp>
@@ -55,6 +56,72 @@ struct DataBuffer
     uint64_t unk20;   // 20 - Pointer to something
 };
 RED4EXT_ASSERT_SIZE(DataBuffer, 0x28);
+
+template<typename T>
+struct TDataBuffer : DataBuffer
+{
+    T& operator*()
+    {
+        return Front();
+    }
+
+    T& operator->()
+    {
+        return Front();
+    }
+
+    T& operator[](uint32_t aIndex)
+    {
+        return At(aIndex);
+    }
+
+    [[nodiscard]] T& At(uint32_t aIndex) const
+    {
+        return *(reinterpret_cast<T*>(buffer.data) + aIndex);
+    }
+
+    [[nodiscard]] uint32_t Size() const
+    {
+        return buffer.size / sizeof(T);
+    }
+
+    [[nodiscard]] bool IsEmpty() const
+    {
+        return buffer.size == 0;
+    }
+
+    [[nodiscard]] T* Begin() const
+    {
+        return reinterpret_cast<T*>(buffer.data);
+    }
+
+    [[nodiscard]] T* End() const
+    {
+        return reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(buffer.data) + buffer.size);
+    }
+
+    [[nodiscard]] T& Front() const
+    {
+        return At(0);
+    }
+
+    [[nodiscard]] T& Back() const
+    {
+        return At(Size() - 1);
+    }
+
+#pragma region STL
+    [[nodiscard]] inline T* begin() const
+    {
+        return Begin();
+    }
+
+    [[nodiscard]] inline T* end() const
+    {
+        return End();
+    }
+#pragma endregion
+};
 
 struct SharedDataBuffer
 {
@@ -113,20 +180,17 @@ struct DeferredDataBufferCopyToken
     using AllocatorType = Memory::EngineAllocator;
     using LoadedCallback = Callback<void (*)(const SharedPtr<DeferredDataBufferCopyToken>&)>;
 
-    ~DeferredDataBufferCopyToken();
-
     void OnLoaded(LoadedCallback&& aCallback) const;
 
     WeakPtr<DeferredDataBufferCopyToken> self; // 00
     JobHandle job;                             // 10
     SharedPtr<RawBuffer> raw;                  // 18
-    void* unk28;                               // 28 - SharedPtr.instance
-    void* unk30;                               // 30 - SharedPtr.refCount
+    SharedPtr<IOContext> ioContext;            // 28
 };
 RED4EXT_ASSERT_SIZE(DeferredDataBufferCopyToken, 0x38);
 RED4EXT_ASSERT_OFFSET(DeferredDataBufferCopyToken, job, 0x10);
 RED4EXT_ASSERT_OFFSET(DeferredDataBufferCopyToken, raw, 0x18);
-RED4EXT_ASSERT_OFFSET(DeferredDataBufferCopyToken, unk28, 0x28);
+RED4EXT_ASSERT_OFFSET(DeferredDataBufferCopyToken, ioContext, 0x28);
 } // namespace RED4ext
 
 #ifdef RED4EXT_HEADER_ONLY

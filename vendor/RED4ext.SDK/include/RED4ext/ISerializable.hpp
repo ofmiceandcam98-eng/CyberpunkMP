@@ -19,9 +19,8 @@ struct CString;
 struct PostLoadParams
 {
     bool disablePreInitialization; // 00
-    uint8_t pad01[0x8 - 0x1];      // 01
 };
-RED4EXT_ASSERT_SIZE(PostLoadParams, 0x8);
+RED4EXT_ASSERT_SIZE(PostLoadParams, 0x1);
 
 struct ISerializable
 {
@@ -30,7 +29,7 @@ struct ISerializable
     virtual CClass* GetNativeType() = 0;                                                // 00
     virtual CClass* GetType();                                                          // 08
     virtual Memory::IAllocator* GetAllocator();                                         // 10
-    virtual ~ISerializable() = default;                                                 // 18
+    virtual ~ISerializable();                                                           // 18
     virtual void sub_20();                                                              // 20
     virtual void PostLoad(const PostLoadParams& aParams);                               // 28
     virtual bool sub_30();                                                              // 30

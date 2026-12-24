@@ -25,7 +25,7 @@ RED4EXT_INLINE RED4ext::CClass::CClass(CName aName, uint32_t aSize, Flags aFlags
     , funcsByName(Memory::RTTIAllocator::Get())
     , unkA8(Memory::RTTIAllocator::Get())
     , unkD8(0)
-    , unkE0(0)
+    , defaultObject(nullptr)
     , propsByName(Memory::RTTIAllocator::Get())
     , unk118(Memory::RTTIAllocator::Get())
     , unk128(Memory::RTTIAllocator::Get())
@@ -76,10 +76,10 @@ RED4EXT_INLINE void RED4ext::CClass::Destruct(void* aMemory) const
     DestructCls(aMemory);
 }
 
-RED4EXT_INLINE bool RED4ext::CClass::Unserialize(BaseStream* aStream, void* aInstance, int64_t a3) const
+RED4EXT_INLINE bool RED4ext::CClass::Serialize(BaseStream* aStream, void* aInstance, int64_t a3) const
 {
     using func_t = bool (*)(const CClass*, BaseStream*, void*, int64_t);
-    static UniversalRelocFunc<func_t> func(Detail::AddressHashes::CClass_Unserialize);
+    static UniversalRelocFunc<func_t> func(Detail::AddressHashes::CClass_Serialize);
     return func(this, aStream, aInstance, a3);
 }
 
@@ -113,11 +113,9 @@ RED4EXT_INLINE bool RED4ext::CClass::sub_90(int64_t a1, void* aInstance, CString
 
 RED4EXT_INLINE bool RED4ext::CClass::sub_98(int64_t a1, void* aInstance, CString& a3, int64_t a4, bool a5)
 {
-    RED4EXT_UNUSED_PARAMETER(a5);
-
-    using func_t = bool (*)(const CClass*, int64_t, void*, CString&, int64_t);
-    static UniversalRelocFunc<func_t> func(Detail::AddressHashes::CClass_sub_90);
-    return func(this, a1, aInstance, a3, a4);
+    using func_t = bool (*)(const CClass*, int64_t, void*, CString&, int64_t, bool);
+    static UniversalRelocFunc<func_t> func(Detail::AddressHashes::CClass_sub_98);
+    return func(this, a1, aInstance, a3, a4, a5);
 }
 
 RED4EXT_INLINE bool RED4ext::CClass::sub_A0(int64_t a1, CString& a2, bool a3)
@@ -250,6 +248,16 @@ RED4EXT_INLINE void RED4ext::CClass::ClearScriptedData()
     func(this);
 }
 
+RED4EXT_INLINE void* RED4ext::CClass::GetDefaultObject()
+{
+    if (!defaultObject)
+    {
+        defaultObject = CreateInstance(true);
+    }
+
+    return defaultObject;
+}
+
 RED4EXT_INLINE RED4ext::CEnum::CEnum(CName aName, int8_t aActualSize, Flags aFlags)
     : name(aName)
     , computedName(rtti::IType::GetComputedName())
@@ -351,7 +359,7 @@ RED4EXT_INLINE void RED4ext::CEnum::Assign(void* aLhs, const void* aRhs) const
     }
 }
 
-RED4EXT_INLINE bool RED4ext::CEnum::Unserialize(BaseStream* aStream, void* aInstance, int64_t a3) const
+RED4EXT_INLINE bool RED4ext::CEnum::Serialize(BaseStream* aStream, void* aInstance, int64_t a3) const
 {
     using func_t = bool (*)(const CEnum*, BaseStream*, void*, int64_t);
     static UniversalRelocFunc<func_t> func(Detail::AddressHashes::CEnum_Unserialize);
@@ -471,7 +479,7 @@ RED4EXT_INLINE void RED4ext::CBitfield::Assign(void* aLhs, const void* aRhs) con
     }
 }
 
-RED4EXT_INLINE bool RED4ext::CBitfield::Unserialize(BaseStream* aStream, void* aInstance, int64_t a3) const
+RED4EXT_INLINE bool RED4ext::CBitfield::Serialize(BaseStream* aStream, void* aInstance, int64_t a3) const
 {
     using func_t = bool (*)(const CBitfield*, BaseStream*, void*, int64_t);
     static UniversalRelocFunc<func_t> func(Detail::AddressHashes::CBitfield_Unserialize);

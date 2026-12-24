@@ -11,12 +11,48 @@ upstream base named below.**
 
 | | repository | commit | date |
 |---|---|---|---|
-| Upstream base | WopsS/RED4ext.SDK | `5246e659` "Update types for patch 2.5 (#232)" | 2026-10-24 |
+| **Upstream base (now)** | WopsS/RED4ext.SDK | `f9b8e142`, which contains `a8387fdd` "Add support for game version 2.51 (#241)" | 2026-12-20 |
+| Upstream base for 2.5 | WopsS/RED4ext.SDK | `5246e659` "Update types for patch 2.5 (#232)" | 2026-10-24 |
 | Merged in | tiltedphoques/RED4ext.SDK | `f52af6a3` "Update HashMap.hpp" | 2024-11-26 |
 | Common ancestor | WopsS/RED4ext.SDK | `455d9b8b` | 2024-11-15 |
 
 To rebuild the history: clone WopsS/RED4ext.SDK, add tiltedphoques/RED4ext.SDK as a remote, and
-`git merge f52af6a3` onto `5246e659`; the resolutions below reproduce this tree.
+`git merge f52af6a3` onto `5246e659`; the resolutions below reproduce the 2.5 tree. Then
+`git merge f9b8e142` onto that, resolved as the next section says, reproduces this one.
+
+## Patch 2.51: upstream merged to `f9b8e142` (2026-12-24)
+
+A three-way merge - base `5246e659`, ours the 2.5 tree, theirs `f9b8e142` (twelve upstream commits).
+Commit the vendored tree on top of the base with upstream's line endings first, or every line
+conflicts. 111 files changed; this tree still differs from upstream in the same 59 files as before.
+
+- **One conflict, `Scripting/Natives/gameITransactionSystem.hpp`: ours kept.** Upstream re-decoded
+  the whole vtable for 2.5 and later. Ours is numbered for 2.31 (`AddItemToSlot` at 0x390; upstream
+  has it at 0x398) and the client's native dressing path, which runs on the 2.31 layout only, calls
+  through it with our `game::ItemModParams` and `game::AddItemToSlotContext`. Upstream's file also
+  includes the generated `ItemModParams`, which cannot share a translation unit with ours. Take
+  upstream's when that native path is retired or re-decoded.
+- **Address hashes:** all 126 names in `Detail/AddressHashes.hpp` resolve in both the 2.5 and the
+  2.51 address table. Before the merge 24 of 129 were missing on 2.51.
+- **Our decodes on 2.51:** upstream's 2.51 reflection dump changed 13 generated headers and none is
+  a class this fork hand-decodes. `vehicle::BaseObject` (0xBC0), `vehicle::WheeledBaseObject` (0xC10),
+  `move::Component` (0x2C0), `ent::Entity` (0x160), `ent::IComponent` (0x90), `ink::TextWidget` (0x460),
+  `ink::TextInputWidget` (0x4A0), `game::ui::CharacterCustomizationState` (0x110),
+  `game::data::Item_Record` (0x488) and `game::Puppet` (0x618) kept their reflected size and every
+  reflected offset, so nothing was inserted in them. Read directly in the 2.51 exe:
+  `BaseObject::suspension` 0x2D0 and `rigidBody` 0x2D8, `RigidBody::alternativeChassisMass` 0x1B4 and
+  `usesAlternativeChassisMass` 0x1B8 (the game writes 100000.0 there). The unreflected members of the
+  others were NOT re-read on 2.51; the two classes listed as unverified below still are.
+- **Found wrong, on every patch:** `vehicle::SuspensionBase` is declared without its vtable pointer,
+  so `parent`, commented `// 60`, is not at 0x60 - a `static_assert` on it does not compile. The game
+  reads the owner at +0x60 on 2.5 and 2.51. Nothing reads the struct's fields; the client reads that
+  one raw (`code/client/App/World/VehicleSystem.cpp`).
+- `game::ui::CharacterCustomizationState` is 0x110 bytes on 2.5 by the game's own word: its factory
+  allocates exactly that.
+- **RedLib** (`code/client/Red/`) moved with it, from `a88797f` to upstream `6c624c9e` (eleven commits,
+  no conflicts): the SDK renamed `ScriptingFunction_t` to `NativeFunction` and RedLib follows. The one
+  local patch stays - the `TDataBuffer` mapping is still left out; upstream SDK has the type now, and
+  restoring the line is untried. `code/client/stdafx.h` pins `Red::WeakPtr` beside `Red::SharedPtr`.
 
 ## The CyberpunkMP decodes that were merged in
 

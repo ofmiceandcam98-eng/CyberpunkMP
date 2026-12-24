@@ -79,10 +79,12 @@
 // RedLib names the engine's SharedPtr unqualified inside namespace Red, and Red pulls in all
 // of RED4ext - so our own global SharedPtr (std::shared_ptr, Core/Stl.h) makes every such use
 // ambiguous since the SDK grew RED4ext::SharedPtr. A using-declaration in Red wins lookup.
+// WeakPtr is the same collision: RedLib began naming it in Alias.hpp (ResourceTokenWeakPtr).
 #include <RED4ext/Memory/SharedPtr.hpp>
 namespace Red
 {
 using RED4ext::SharedPtr;
+using RED4ext::WeakPtr;
 }
 
 #include "Red/Alias.hpp"
