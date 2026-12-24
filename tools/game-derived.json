@@ -26,15 +26,15 @@
   "takenFromGame": [
     {
       "path": "code/assets/Archives/source/archive/base/gameplay/gui/prototype_hud.inkhud",
-      "takenFrom": "2.5",
-      "ours": "one inkHudWidgetSpawnEntry, multiplayer_ui, after new_phone; the other 72 entries are the game's (compared with the 2.5 file 2026-11-10)",
+      "takenFrom": "2.51",
+      "ours": "one inkHudWidgetSpawnEntry, multiplayer_ui, after new_phone; the other 72 entries are the game's (compared with the 2.5 file 2026-11-10, and with the 2.51 file 2026-12-24: the patch left the game's file alone - same 72 entries, same order, same content - so this copy did not have to change)",
       "stale": "it replaces the game's whole HUD layout for every player, so anything the patch added, renamed or moved in the game's own file is silently missing. A 2024 copy carried into 2.5 hid the police, reaper_mq062 and cyberware_mq062 HUD elements and aimed the car HUD at a slot 2.5 had renamed; it took six days to find (1308b165).",
       "refresh": "redo it from the patched game's own file: docs/MAP.md, CODE MAP, row 'HUD layout override' has the WolvenKit round trip."
     },
     {
       "path": "code/assets/Archives/source/archive/ep1/quest/ep1_standalone.gamedef",
-      "takenFrom": "2.5",
-      "ours": "two of the three root quests and the spawn tag; everything else is the game's (compared with the 2.5 file 2026-11-10)",
+      "takenFrom": "2.51",
+      "ours": "two of the three root quests and the spawn tag; everything else is the game's (compared with the 2.5 file 2026-11-10, and with the 2.51 file 2026-12-24: those three values are the only differences, so this copy did not have to change)",
       "stale": "it replaces the game's own start definition, which is what every new character begins from. If the patch changed the original, a fresh character starts from an old definition: at worst a spawn tag that no longer exists, which is how players once fell through the map.",
       "refresh": "unbundle the patched game's ep1\\quest\\ep1_standalone.gamedef from its ep1 archives, set the root quests and spawn tag named in docs/MAP.md, CODE MAP, row 'Clean start & quest gating', and repack zz_NightCityOnline_CleanStart.archive (same round trip as the HUD row). Then start a fresh character once."
     },
