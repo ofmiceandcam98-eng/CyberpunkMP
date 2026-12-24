@@ -718,6 +718,14 @@ void Level::HandleSpawnCharacterRequest(PacketEvent<client::SpawnCharacterReques
         // modelled here - see QuickhackComponent.
         .set<QuickhackComponent>({});
 
+    // The play-time anchor: this is the moment the character is actually standing in the
+    // world, which is what PlayTimeSeconds counts - selector and menu time deliberately do
+    // not. Folded into the record at every save and cleared at leave/disconnect; see
+    // ChatSystem::FoldPlayTime.
+    pComponent->WorldEnteredAt = std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count();
+
     // The one line that says a person actually arrived in the world. Vehicle spawns log
     // similar-sounding lines and have been misread as player spawns during diagnosis;
     // this one names the human.

@@ -203,6 +203,36 @@ public class MpInventory {
 
     MpVehicles.Capture(network);
 
+    // Where they are standing, for the roster's "last seen". The same system the police
+    // radio asks - the district stack the game maintains as the player moves. Read by
+    // direct call rather than off the UI_Map blackboard, which is only written when a
+    // district CHANGES and so can be stale on the first save after a load.
+    let prevention = GameInstance.GetScriptableSystemsContainer(game)
+        .Get(n"PreventionSystem") as PreventionSystem;
+
+    if IsDefined(prevention) {
+      let district = prevention.GetCurrentDistrict();
+
+      if IsDefined(district) {
+        let record = district.GetDistrictRecord();
+
+        if IsDefined(record) {
+          // The map's own display name, resolved to the player's language; the enum name
+          // (a String on District_Record, unlike most records) is the fallback so a
+          // missing localisation still says something readable.
+          let location = GetLocalizedText(record.LocalizedName());
+
+          if StrLen(location) == 0 {
+            location = record.EnumName();
+          }
+
+          if StrLen(location) > 0 {
+            network.ReportLocation(location);
+          }
+        }
+      }
+    }
+
     network.EndInventoryCapture(Cast<Int64>(money));
 
     // Counted separately and only for the log.

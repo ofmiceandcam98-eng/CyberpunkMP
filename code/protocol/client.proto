@@ -132,6 +132,14 @@ message SaveCharacterRequest {
     // seconds forever, burying actual chat under a message about something the player did
     // not do and cannot stop.
     bool automatic = 7;
+
+    // The district the player is standing in, as their own game names it - read from the
+    // same PreventionSystem the police radio uses, at capture time. A display string the
+    // server stores uninterpreted and hands back on the roster as last_location, so the
+    // selector can say where a character was last seen. Empty means the read failed or
+    // the client predates it, and the server then keeps what it had - the same absence
+    // rule as everything else on this message.
+    string location = 12;
 }
 
 

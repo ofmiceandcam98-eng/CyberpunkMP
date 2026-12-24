@@ -69,6 +69,10 @@ public native class NetworkWorldSystem extends IGameSystem {
     public native func AddProficiency(profType: Uint32, level: Int32) -> Void;
     public native func AddAttribute(statType: Uint32, value: Int32) -> Void;
     public native func AddPerk(perkType: Uint32, level: Int32) -> Void;
+
+    // The district the player is standing in, read from the PreventionSystem during the
+    // same capture. Rides the save; the server stores it uninterpreted as "last seen".
+    public native func ReportLocation(location: String) -> Void;
     public native func GetFactCount() -> Uint32;
     public native func GetFactName(index: Uint32) -> String;
     public native func GetFactValue(index: Uint32) -> Int32;
@@ -151,6 +155,21 @@ public native class NetworkWorldSystem extends IGameSystem {
     public native func GetRosterAttributeType(index: Uint32, attribute: Uint32) -> Uint32;
     public native func GetRosterAttributeValue(index: Uint32, attribute: Uint32) -> Int32;
     public native func GetRosterLevel(index: Uint32) -> Int32;
+
+    // Skills, street cred and level on one roster entry, same shape as the attributes.
+    // Type is the game's own gamedataProficiencyType number - the dossier picks StreetCred
+    // out by enum and names a playstyle from the highest of the five skills.
+    public native func GetRosterProficiencyCount(index: Uint32) -> Uint32;
+    public native func GetRosterProficiencyType(index: Uint32, proficiency: Uint32) -> Uint32;
+    public native func GetRosterProficiencyLevel(index: Uint32, proficiency: Uint32) -> Int32;
+
+    // Server-counted seconds this character has stood in the world. Zero means the server
+    // has nothing recorded (a record older than the field, or a character never played).
+    public native func GetRosterPlayTimeSeconds(index: Uint32) -> Uint32;
+
+    // The district the character last stood in, as their own game named it at the last
+    // save. EMPTY IS A VALID ANSWER, same contract as the lifepath.
+    public native func GetRosterLastLocation(index: Uint32) -> String;
 
     // -1 for a bad index, never 0: zero is a REAL slot, and a caller reading it as one
     // would offer to delete the character in slot 0 when asked about a row that is not there.

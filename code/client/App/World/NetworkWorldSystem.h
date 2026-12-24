@@ -115,6 +115,11 @@ struct NetworkWorldSystem : RED4ext::IGameSystem, Core::HookingAgent, flecs::wor
     void AddAttribute(uint32_t aType, int32_t aValue);
     void AddPerk(uint32_t aType, int32_t aLevel);
 
+    // Where the player is standing, as the game's own district name - read script-side
+    // from the PreventionSystem during the same capture, because districts are a script
+    // API like items are. Rides the save as SaveCharacterRequest.location.
+    void ReportLocation(const Red::CString& acLocation);
+
     // Restoring attributes. Perks are stored but not yet handed back - see the note in
     // Inventory.reds; buying them back has prerequisites and spends points, and getting
     // that wrong rebuilds somebody's character wrongly rather than failing cleanly.
@@ -170,6 +175,22 @@ struct NetworkWorldSystem : RED4ext::IGameSystem, Core::HookingAgent, flecs::wor
     uint32_t GetRosterAttributeCount(uint32_t aIndex) const;
     uint32_t GetRosterAttributeType(uint32_t aIndex, uint32_t aAttribute) const;
     int32_t GetRosterAttributeValue(uint32_t aIndex, uint32_t aAttribute) const;
+
+    // The proficiencies, the same shape: the dossier reads street cred out of them by the
+    // game's own enum, and names a playstyle from the highest skill. Uninterpreted here for
+    // the same reason as the attributes - script is the side that knows what a type means.
+    uint32_t GetRosterProficiencyCount(uint32_t aIndex) const;
+    uint32_t GetRosterProficiencyType(uint32_t aIndex, uint32_t aProficiency) const;
+    int32_t GetRosterProficiencyLevel(uint32_t aIndex, uint32_t aProficiency) const;
+
+    // Server-counted seconds in the world. Uint32 across the boundary - redscript casts
+    // between Int32/Uint32/Float comfortably and has no Int64 literals worth fighting;
+    // 136 years of play time fit regardless.
+    uint32_t GetRosterPlayTimeSeconds(uint32_t aIndex) const;
+
+    // The district the character last stood in, as their game named it at the last save.
+    // Empty means the server has nothing recorded, same contract as the lifepath.
+    Red::CString GetRosterLastLocation(uint32_t aIndex) const;
 
     // Applying what the server sent back. Mirrors the capture side: native holds the data
     // that came off the wire, script does the work, and only scalars cross between them.
@@ -694,6 +715,21 @@ protected:
         };
 
         std::vector<Attribute> Attributes;
+
+        // Skills, street cred and level, as the server sent them - same contract as the
+        // attributes: numbers against the game's own enum, interpreted only by script.
+        struct Proficiency
+        {
+            uint32_t Type{0};
+            int32_t Level{0};
+        };
+
+        std::vector<Proficiency> Proficiencies;
+
+        // Server-counted seconds in the world, and the district name the character's own
+        // game reported at its last save. Zero and empty mean "not recorded".
+        int64_t PlayTimeSeconds{0};
+        std::string LastLocation;
     };
 
     std::vector<RosterEntry> m_roster;
@@ -889,6 +925,11 @@ protected:
     // because the wrong lifepath's gear is a silent bug and an empty inventory is a loud one.
     static constexpr uint32_t kLifepathUnknown = 0xFFFFFFFFu;
     uint32_t m_capturedLifepath{kLifepathUnknown};
+
+    // The district the last capture saw, held until a save sends it. Cleared by
+    // BeginInventoryCapture like every other capture buffer, so a failed read sends
+    // nothing rather than yesterday's district.
+    std::string m_capturedLocation;
     void HandleTeleport(const PacketEvent<server::NotifyTeleport>& aMessage);
 
     // The server's metronome: shared clock and sky. Applied on arrival, then re-asserted
@@ -1079,6 +1120,12 @@ RTTI_DEFINE_CLASS(NetworkWorldSystem, {
     RTTI_METHOD(GetRosterAttributeCount);
     RTTI_METHOD(GetRosterAttributeType);
     RTTI_METHOD(GetRosterAttributeValue);
+    RTTI_METHOD(GetRosterProficiencyCount);
+    RTTI_METHOD(GetRosterProficiencyType);
+    RTTI_METHOD(GetRosterProficiencyLevel);
+    RTTI_METHOD(GetRosterPlayTimeSeconds);
+    RTTI_METHOD(GetRosterLastLocation);
+    RTTI_METHOD(ReportLocation);
     RTTI_METHOD(GetRestoreCount);
     RTTI_METHOD(GetRestoreId);
     RTTI_METHOD(GetRestoreQuantity);

@@ -399,6 +399,27 @@ struct CharacterRecord
      */
     std::vector<std::string> AllowedQuests;
 
+    /**
+     * How long this character has been IN THE WORLD, in seconds, on the server's clock.
+     *
+     * Counted between spawn and leave/disconnect and folded in at every save, so a crash
+     * costs at most the autosave interval. Never taken from the client: a reported figure
+     * would be a number worth lying about the day anything displays it. Selector time -
+     * sitting on the roster screen - deliberately does not count; this answers "how long
+     * has this character been played", not "how long was the program open".
+     */
+    int64_t PlayTimeSeconds{0};
+
+    /**
+     * Where this character last stood, as the district name THEIR OWN game reported at the
+     * last save (client.proto SaveCharacterRequest.location).
+     *
+     * A display string, uninterpreted, exactly like Lifepath: the server could derive a
+     * district from the stored position only by understanding the game's map, which is the
+     * kind of knowledge that breaks every patch. Empty until a client that sends it saves.
+     */
+    std::string LastLocation;
+
     int64_t CreatedAt{0};
     int64_t UpdatedAt{0};
 
@@ -478,6 +499,7 @@ struct CharacterRecord
                                                 Inventory, Money, Proficiencies,
                                                 Attributes, Perks, Worn, Vehicles,
                                                 PhoneNumber, Contacts, Blocked, AllowedQuests,
+                                                PlayTimeSeconds, LastLocation,
                                                 CreatedAt, UpdatedAt,
                                                 // Phase 5 stage 2, renamed stage 6. The
                                                 // _WITH_DEFAULT macro is what makes adding

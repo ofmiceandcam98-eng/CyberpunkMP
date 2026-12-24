@@ -6,6 +6,7 @@
 // actually runs on, long after it compiles cleanly here.
 #include <algorithm>   // std::transform, for folding a /help topic to lower case
 #include <cctype>      // std::tolower - reached transitively under MSVC, not under GCC
+#include <chrono>      // the play-time fold reads the wall clock
 #include <map>
 #include <string>
 #include <vector>
@@ -120,6 +121,25 @@ ChatSystem::ChatSystem(gsl::not_null<World*> apWorld)
             });
 }
 
+void ChatSystem::FoldPlayTime(PlayerComponent& aPlayer, CharacterRecord& aCharacter)
+{
+    // Not embodied - selector time, menu time - counts nothing.
+    if (aPlayer.WorldEnteredAt <= 0)
+        return;
+
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+
+    // A clock that moved backwards folds nothing rather than subtracting somebody's hours.
+    if (now > aPlayer.WorldEnteredAt)
+        aCharacter.PlayTimeSeconds += now - aPlayer.WorldEnteredAt;
+
+    // Re-anchor, so the next fold counts from here. This is what makes folding at every
+    // save idempotent-ish: the time between two folds is counted exactly once.
+    aPlayer.WorldEnteredAt = now;
+}
+
 Vector<server::CharacterSummary> ChatSystem::RosterOf(const PlayerRecord& acRecord)
 {
     Vector<server::CharacterSummary> characters;
@@ -149,6 +169,25 @@ Vector<server::CharacterSummary> ChatSystem::RosterOf(const PlayerRecord& acReco
 
         summary.set_attributes(attributes);
 
+        // Skills, street cred and level, as stored and uninterpreted - the client is the
+        // side that knows which number means StreetCred, so it picks the rows it draws.
+        Vector<server::Proficiency> proficiencies;
+
+        for (const auto& proficiency : character.Proficiencies)
+        {
+            server::Proficiency wire;
+            wire.set_type(proficiency.Type);
+            wire.set_level(proficiency.Level);
+            proficiencies.push_back(wire);
+        }
+
+        summary.set_proficiencies(proficiencies);
+
+        // The dossier's "how long" and "where" - server-counted seconds, and the district
+        // name the character's own game last reported. Zero and empty for records that
+        // predate them, which the selector reads as "not recorded".
+        summary.set_play_time_seconds(character.PlayTimeSeconds);
+        summary.set_last_location(character.LastLocation.c_str());
 
         // The slot is for DRAWING, never for identity. Slots are not contiguous -
         // retiring the character in slot 1 of three leaves 0 and 2 occupied - so the
@@ -405,6 +444,22 @@ void ChatSystem::HandleLeaveWorldRequest(const PacketEvent<client::LeaveWorldReq
         store.Flush();
     }
 
+    // The session that just ended, folded onto the character it belongs to. The ACTIVE slot
+    // is still the character they walked out as - a select that may follow has not happened
+    // yet - so FindCharacter answers the right record. The anchor is then cleared whether a
+    // record existed or not: back at the selector, nobody is playing.
+    if (const auto* pCharacter = store.FindCharacter(pPlayer->DiscordId))
+    {
+        if (pPlayer->WorldEnteredAt > 0)
+        {
+            auto updated = *pCharacter;
+            FoldPlayTime(*pPlayer, updated);
+            store.SaveCharacter(pPlayer->DiscordId, pPlayer->Username, updated);
+        }
+    }
+
+    pPlayer->WorldEnteredAt = 0;
+
     // Tell the other clients to unload it (Level::Remove skips the owner's own client), then
     // destroy the entity and clear the handle.
     if (auto* pLevel = m_pWorld->get_mut<Level>())
@@ -414,6 +469,10 @@ void ChatSystem::HandleLeaveWorldRequest(const PacketEvent<client::LeaveWorldReq
     pPlayer->Puppet = flecs::entity{};
 
     spdlog::info("{} returned to the selector - puppet released", pPlayer->Username);
+
+    // A fresh roster, so the dossier they are about to look at carries the time and place
+    // they just left rather than the previous session's.
+    SendCharacterList(*pPlayer);
 }
 
 void ChatSystem::HandleSaveCharacterRequest(const PacketEvent<client::SaveCharacterRequest>& aMessage)
@@ -1025,6 +1084,28 @@ void ChatSystem::HandleSaveCharacterRequest(const PacketEvent<client::SaveCharac
         if (pWorn && !pWorn->equipment.empty())
             character.Worn.assign(pWorn->equipment.begin(), pWorn->equipment.end());
     }
+
+    // Where they are standing, as their own game names the district. Same absence rule as
+    // everything else on this message: empty means the read failed or the client predates
+    // the field, and it never clears what is stored. Bounded because it is stored in
+    // players.json and echoed on the roster - a display string does not need more than a
+    // line, however creative a client gets.
+    if (!aMessage.get_location().empty())
+    {
+        constexpr size_t kMaxLocation = 64;
+
+        std::string location = aMessage.get_location().c_str();
+
+        if (location.size() > kMaxLocation)
+            location.resize(kMaxLocation);
+
+        character.LastLocation = location;
+    }
+
+    // The session so far, onto the record this save writes. Folding here - every ninety
+    // seconds - is what caps the loss from a crash at one autosave interval, the same
+    // guarantee the position already has.
+    FoldPlayTime(*pPlayer, character);
 
     store.SaveCharacter(pPlayer->DiscordId, pPlayer->Username, character);
 

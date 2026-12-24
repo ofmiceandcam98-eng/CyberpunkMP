@@ -2151,9 +2151,11 @@ public func MpCsRing(parent: ref<inkCanvas>, cx: Float, cy: Float, radius: Float
  * The dossier on whoever the caret is on.
  *
  * The render's panel: a trapezoid, because the panel curves away from the viewer. Every row
- * inside leans with it. Only facts the server sends today are on it; the render's street
- * cred, last location, play time and playstyle need data this screen does not get (Atlas
- * character-select-mockup-items-never-built).
+ * inside leans with it. The rows are the render's own - street cred as a segmented bar,
+ * last location, play time, main playstyle - carried by the proficiencies/play-time/location
+ * flag day (Atlas character-select-mockup-items-never-built). SLOT, STATUS and IN PLAY were
+ * the mock's "what the game has" stand-ins: the slot is where the player is already
+ * pointing, "never played" lives on the PLAY TIME row, and the go plate names who is in play.
  */
 @addMethod(SingleplayerMenuGameController)
 public func MpCsDetail(parent: ref<inkCanvas>) -> Void {
@@ -2211,11 +2213,22 @@ public func MpCsDetail(parent: ref<inkCanvas>) -> Void {
     MpCsRect(MpCsFanR(parent, 318.0), 1392.0, 318.0, 450.0, 1.0, MpCsInkDim(), 0.35);
 
     // Key/value rows. Every one of these is a fact the server sent, which is the point of
-    // the panel: it is the roster made legible, not a description of it.
-    this.MpCsRow(parent, 354.0, "LIFEPATH", NotEquals(lifepath, "") ? lifepath : "not recorded");
-    this.MpCsRow(parent, 416.0, "SLOT", s"0\(this.m_csCursor + 1) OF 04");
-    this.MpCsRow(parent, 459.0, "STATUS", network.HasRosterSpawnedBefore(u) ? "played" : "never played");
-    this.MpCsRow(parent, 502.0, "IN PLAY", network.IsRosterActive(u) ? "yes - this is you" : "no");
+    // the panel: it is the roster made legible, not a description of it. The lifepath is
+    // not repeated here - the identity block above already names it beside its emblem.
+    this.MpCsStreetCred(parent, u);
+
+    let location = network.GetRosterLastLocation(u);
+
+    this.MpCsRow(parent, 416.0, "LAST LOCATION",
+                 NotEquals(location, "") ? StrUpper(location) : "not recorded");
+    this.MpCsRow(parent, 459.0, "PLAY TIME",
+                 MpCsPlayTimeText(network.GetRosterPlayTimeSeconds(u),
+                                  network.HasRosterSpawnedBefore(u)));
+
+    let style = MpCsPlaystyle(network, u);
+
+    this.MpCsRow(parent, 502.0, "MAIN PLAYSTYLE",
+                 NotEquals(style, "") ? StrUpper(style) : "not recorded");
 
     this.MpCsAttributes(parent, index);
 
@@ -2244,6 +2257,131 @@ public func MpCsRow(parent: ref<inkCanvas>, yc: Float, key: String, value: Strin
     MpCsText(row, 1392.0, yc - 10.0, key, 18, n"Medium", MpCsInkDim());
     MpCsText(row, 1620.0, yc - 12.0, value, 19, n"Medium", MpCsInk());
     MpCsRect(row, 1392.0, yc + 21.0, 450.0, 1.0, MpCsRedDim(), 0.5);
+}
+
+/**
+ * The render's street cred row: sixteen segments, lit in gold up to cred/50, the number
+ * beside them. Falls back to an ordinary "not recorded" row for a record that predates the
+ * proficiencies flag day - zero segments lit would read as "street cred zero", which is a
+ * claim the server never made.
+ */
+@addMethod(SingleplayerMenuGameController)
+public func MpCsStreetCred(parent: ref<inkCanvas>, u: Uint32) -> Void {
+    let network = GameInstance.GetNetworkWorldSystem();
+    let cred = MpCsProficiency(network, u, gamedataProficiencyType.StreetCred);
+
+    if cred <= 0 {
+        this.MpCsRow(parent, 354.0, "STREET CRED", "not recorded");
+        return;
+    }
+
+    let yc = 354.0;
+    let row = MpCsFanR(parent, yc);
+
+    MpCsText(row, 1392.0, yc - 10.0, "STREET CRED", 18, n"Medium", MpCsInkDim());
+
+    // Street cred caps at 50; sixteen segments is the render's resolution. Integer maths
+    // rounds down, and the +49 makes any cred at all light the first segment.
+    let lit = (cred * 16 + 49) / 50;
+
+    if lit > 16 {
+        lit = 16;
+    }
+
+    let i = 0;
+
+    while i < 16 {
+        let on = i < lit;
+
+        MpCsRect(row, 1556.0 + Cast<Float>(i) * 11.0, yc - 6.0, 9.0, 13.0,
+                 on ? MpCsGold() : MpCsInk(), on ? 1.0 : 0.12);
+
+        i += 1;
+    }
+
+    MpCsAlign(MpCsText(row, 1842.0, yc - 14.0, s"\(cred)", 23, n"Medium", MpCsInk()), 1.0, 0.0);
+    MpCsRect(row, 1392.0, yc + 21.0, 450.0, 1.0, MpCsRedDim(), 0.5);
+}
+
+/**
+ * One proficiency level off a roster entry, by the game's own enum. Zero means the server
+ * sent none of that type - indistinguishable from level zero, which the capture never
+ * sends anyway (AddProficiency drops them).
+ */
+public func MpCsProficiency(network: ref<NetworkWorldSystem>, u: Uint32,
+                            profType: gamedataProficiencyType) -> Int32 {
+    if !IsDefined(network) {
+        return 0;
+    }
+
+    let wanted = Cast<Uint32>(EnumInt(profType));
+    let count = network.GetRosterProficiencyCount(u);
+    let i = 0u;
+
+    while i < count {
+        if network.GetRosterProficiencyType(u, i) == wanted {
+            return network.GetRosterProficiencyLevel(u, i);
+        }
+
+        i += 1u;
+    }
+
+    return 0;
+}
+
+/**
+ * The playstyle the render promised: named from the highest of the five 2.x skills, which
+ * level by USE - the most-levelled skill is the way this character actually plays. Empty
+ * when the server sent no skills (a record older than the flag day, or never played).
+ * Ties go to the first in the game's own body/reflexes/tech/int/cool order.
+ */
+public func MpCsPlaystyle(network: ref<NetworkWorldSystem>, u: Uint32) -> String {
+    let best = 0;
+    let style = "";
+
+    let skills = [gamedataProficiencyType.StrengthSkill, gamedataProficiencyType.ReflexesSkill,
+                  gamedataProficiencyType.TechnicalAbilitySkill,
+                  gamedataProficiencyType.IntelligenceSkill, gamedataProficiencyType.CoolSkill];
+    let names = ["solo", "shinobi", "engineer", "netrunner", "headhunter"];
+
+    let i = 0;
+
+    while i < ArraySize(skills) {
+        let level = MpCsProficiency(network, u, skills[i]);
+
+        if level > best {
+            best = level;
+            style = names[i];
+        }
+
+        i += 1;
+    }
+
+    return style;
+}
+
+/**
+ * Seconds into something a person says. "never played" belongs to a character that has not
+ * stood in the world; "not recorded" to one that has, on a record from before the server
+ * counted (the distinction the spawned_before flag already carries).
+ */
+public func MpCsPlayTimeText(seconds: Uint32, played: Bool) -> String {
+    if seconds == 0u {
+        return played ? "not recorded" : "never played";
+    }
+
+    let minutes = seconds / 60u;
+    let hours = minutes / 60u;
+
+    if hours > 0u {
+        return s"\(hours)h \(minutes % 60u)m";
+    }
+
+    if minutes > 0u {
+        return s"\(minutes)m";
+    }
+
+    return "under a minute";
 }
 
 // ============================================================================ status

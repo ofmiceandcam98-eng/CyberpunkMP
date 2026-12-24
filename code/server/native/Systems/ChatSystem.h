@@ -124,6 +124,16 @@ struct ChatSystem
      */
     void DeliverPendingMessages(const PlayerComponent& acPlayer);
 
+    /**
+     * Fold the running world-session into the character's play time and re-anchor.
+     *
+     * Static and side-effect-free beyond its two arguments, so every caller - the save
+     * handler, leave-world, and GameServer::OnDisconnection - counts the same way. Does
+     * nothing when the player is not embodied (WorldEnteredAt == 0), so selector time
+     * never counts and a double fold cannot double-count: the first one moves the anchor.
+     */
+    static void FoldPlayTime(PlayerComponent& aPlayer, CharacterRecord& aCharacter);
+
     // ------------------------------------------------------------------- calls ----
     //
     // Player-to-player calls only. Nothing here goes near the game's PhoneSystem, which is

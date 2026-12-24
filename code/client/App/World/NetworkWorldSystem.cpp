@@ -899,6 +899,48 @@ int32_t NetworkWorldSystem::GetRosterAttributeValue(uint32_t aIndex, uint32_t aA
     return m_roster[aIndex].Attributes[aAttribute].Value;
 }
 
+uint32_t NetworkWorldSystem::GetRosterProficiencyCount(uint32_t aIndex) const
+{
+    if (aIndex >= m_roster.size())
+        return 0;
+
+    return static_cast<uint32_t>(m_roster[aIndex].Proficiencies.size());
+}
+
+uint32_t NetworkWorldSystem::GetRosterProficiencyType(uint32_t aIndex, uint32_t aProficiency) const
+{
+    if (aIndex >= m_roster.size() || aProficiency >= m_roster[aIndex].Proficiencies.size())
+        return 0;
+
+    return m_roster[aIndex].Proficiencies[aProficiency].Type;
+}
+
+int32_t NetworkWorldSystem::GetRosterProficiencyLevel(uint32_t aIndex, uint32_t aProficiency) const
+{
+    if (aIndex >= m_roster.size() || aProficiency >= m_roster[aIndex].Proficiencies.size())
+        return 0;
+
+    return m_roster[aIndex].Proficiencies[aProficiency].Level;
+}
+
+uint32_t NetworkWorldSystem::GetRosterPlayTimeSeconds(uint32_t aIndex) const
+{
+    if (aIndex >= m_roster.size())
+        return 0;
+
+    const auto seconds = m_roster[aIndex].PlayTimeSeconds;
+
+    // Negative would be a corrupted record; zero reads as "not recorded", which is the
+    // honest rendering of corruption too.
+    return seconds > 0 ? static_cast<uint32_t>(seconds) : 0;
+}
+
+Red::CString NetworkWorldSystem::GetRosterLastLocation(uint32_t aIndex) const
+{
+    return aIndex < m_roster.size() ? Red::CString(m_roster[aIndex].LastLocation.c_str())
+                                    : Red::CString("");
+}
+
 void NetworkWorldSystem::AddProficiency(uint32_t aType, int32_t aLevel)
 {
     // Level 0 is the game's default for a proficiency nobody has touched. Storing it is
@@ -1037,8 +1079,14 @@ void NetworkWorldSystem::BeginInventoryCapture()
     m_capturedPerks.clear();
     m_capturedProficiencies.clear();
     m_capturedInventory.clear();
+    m_capturedLocation.clear();
     m_capturedMoney = 0;
     m_hasCapturedPossessions = false;
+}
+
+void NetworkWorldSystem::ReportLocation(const Red::CString& acLocation)
+{
+    m_capturedLocation = acLocation.c_str();
 }
 
 void NetworkWorldSystem::AddInventoryItem(uint64_t aId, uint32_t aQuantity)
@@ -1344,6 +1392,11 @@ void NetworkWorldSystem::PollAppearanceChanges()
         request.set_attributes(m_capturedAttributes);
         request.set_perks(m_capturedPerks);
         request.set_vehicles(m_capturedVehicles);
+
+        // The district the capture saw, for the roster's "last seen". Only when the read
+        // produced one - empty means it failed, and the server keeps what it had.
+        if (!m_capturedLocation.empty())
+            request.set_location(m_capturedLocation.c_str());
 
         // Announced, unlike the timer. This fires when somebody has just finished changing
         // their face at a ripperdoc - they did something deliberate and a confirmation
@@ -2064,6 +2117,12 @@ void NetworkWorldSystem::SaveCharacterAppearance(bool aAutomatic)
         request.set_attributes(m_capturedAttributes);
         request.set_perks(m_capturedPerks);
         request.set_vehicles(m_capturedVehicles);
+
+        // The district the capture saw, for the roster's "last seen". Only when the read
+        // produced one - empty means it failed, and the server keeps what it had.
+        if (!m_capturedLocation.empty())
+            request.set_location(m_capturedLocation.c_str());
+
         request.set_automatic(aAutomatic);
     }
 
@@ -2136,6 +2195,17 @@ void NetworkWorldSystem::AdoptRoster(const Vector<server::CharacterSummary>& acC
             held.Value = attribute.get_value();
             entry.Attributes.push_back(held);
         }
+
+        for (const auto& proficiency : summary.get_proficiencies())
+        {
+            RosterEntry::Proficiency held;
+            held.Type = proficiency.get_type();
+            held.Level = proficiency.get_level();
+            entry.Proficiencies.push_back(held);
+        }
+
+        entry.PlayTimeSeconds = summary.get_play_time_seconds();
+        entry.LastLocation = summary.get_last_location().c_str();
 
         m_roster.push_back(std::move(entry));
     }

@@ -720,7 +720,9 @@ void GameServer::OnDisconnection(ConnectionId aConnectionId, EDisconnectReason a
     {
         pPlayerManager->Remove(player);
 
-        if (auto* pPlayerComponent = player.get<PlayerComponent>())
+        // Mutable because the play-time fold below re-anchors the session clock on the
+        // component; everything else here only reads it.
+        if (auto* pPlayerComponent = player.get_mut<PlayerComponent>())
         {
             // A call does not survive its participant.
             //
@@ -741,6 +743,22 @@ void GameServer::OnDisconnection(ConnectionId aConnectionId, EDisconnectReason a
                     pChat->EndTradeFor(pCharacter->CharacterId, TradeState::Cancelled,
                                        "they disconnected");
                 }
+            }
+
+            // The session's minutes survive a crash exactly like the position below:
+            // folded onto the active character before anything is torn down. Guarded on
+            // the anchor so a player who only ever sat at the selector writes nothing.
+            if (pPlayerComponent->WorldEnteredAt > 0)
+            {
+                if (const auto* pCharacter = m_players.FindCharacter(pPlayerComponent->DiscordId))
+                {
+                    auto updated = *pCharacter;
+                    ChatSystem::FoldPlayTime(*pPlayerComponent, updated);
+                    m_players.SaveCharacter(pPlayerComponent->DiscordId,
+                                            pPlayerComponent->Username, updated);
+                }
+
+                pPlayerComponent->WorldEnteredAt = 0;
             }
 
             // Save BEFORE the puppet is removed - afterwards there is no position left

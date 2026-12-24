@@ -85,6 +85,16 @@ struct PlayerComponent
     uint32_t VoiceInWindow{0};
     bool VoiceFloodWarned{false};
 
+    /**
+     * When this player's puppet entered the world, unix seconds. Zero = not embodied.
+     *
+     * The anchor for CharacterRecord::PlayTimeSeconds: set at spawn, folded into the
+     * record and re-anchored at every save, folded and zeroed at leave-world and at
+     * disconnect. Per-connection and in memory on purpose - a reconnect starts a new
+     * session, and the time already folded is on the record where it belongs.
+     */
+    int64_t WorldEnteredAt{0};
+
     const char* GetUsername() const;
 
     // Levels are ordered, so this is a single comparison rather than a list of roles.
