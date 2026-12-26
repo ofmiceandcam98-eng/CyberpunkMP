@@ -2439,6 +2439,63 @@ and neither was visible to anything we had.
   authenticated session and is persisted nowhere, so disconnecting makes every wrapper fall
   through to vanilla — that property is what ours should converge on.
 
+### THE SERVER NOW OWNS A SECOND, NAMED SET OF STATISTICS (2026-12-26)
+
+`code/server/native/StatBlock.h` (717 lines) + `tools/tests/statblock_test.cpp` (105 checks).
+The keystone for the Cyberpunk RED gameplay directive, and the one piece of it that is
+testable with no working client.
+
+- **It sits BESIDE the opaque vanilla lists, it does not replace them.** `CharacterRecord`
+  stores `Attributes`/`Perks`/`Proficiencies` as untagged `(enum id, value)` pairs on the
+  documented principle that *"the server has no need to know what Athletics IS"*. That is
+  right for replicating the GAME's progression and wrong for a ruleset the SERVER
+  adjudicates - `STAT+SKILL+1d10`, HP from BODY and WILL, humanity from EMP all require
+  computing with the numbers. The two answer different questions; merging them makes
+  neither answerable.
+- **Shape copied from `EconomyMutator.h` deliberately**: narrow, all-or-nothing, and
+  **nothing is ever clamped** - an adjust past a bound FAILS rather than saturating.
+- **The die is server-only.** `Resolve()` takes the RNG by reference so tests are
+  deterministic, and there is deliberately **no overload accepting a roll**. A client that
+  can supply the die can supply a ten.
+- **The skill->attribute table is DATA, not code.** `SkillCatalogue` ships EMPTY and is
+  handed its mapping. Two reasons pointing the same way: balance values do not belong
+  compiled into a mutation primitive, and the linkage is published material we should not
+  be shipping (see the licensing finding below).
+- **Ties go to the difficulty** - the total must EXCEED the DV. One comparison, one place.
+- **Criticals do not cascade.** A natural 10 or 1 rolls one follow-up die. A cascading
+  version is unbounded, and an unbounded total in a damage path cannot be balanced against
+  any armour value. If the book cascades, that is a decision to revisit WITH a cap.
+
+**THE GOTCHA, and it is the dangerous one.** A default-constructed block has every
+attribute at **zero**, which is below the minimum and not a value any character may hold -
+and every record saved before this field existed deserialises into exactly that, because
+the json macro fills a missing key with the default. The derived values do not fail on it,
+they ANSWER: `MaxHitPoints` on an empty block returns a confident, wrong **10**. Anything
+reading these numbers must gate on **`IsInitialised()`** first, which tests that *every*
+attribute is in range - a half-written sheet is also not a character, and is the state most
+likely to produce a plausible wrong number. There is a test asserting that wrong 10 exists,
+so nobody re-discovers it in a medical system.
+
+**Two bugs the tests caught, both worth knowing:**
+
+- The overflow guard was itself undefined behaviour. `kMinAttribute - aDelta` with
+  `aDelta == INT32_MIN` negates `INT32_MIN`, which is not representable - so the check
+  written to prevent UB performed some. Both guards now widen to `int64_t` and test once.
+  This is why the tests pass `INT32_MIN` and not merely a large number.
+- `NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT` **must be invoked INSIDE** `namespace
+  Stats`. It defines `to_json`/`from_json` in whatever namespace it sits in, and ADL for
+  `Stats::StatBlock` searches `Stats`, never global scope. Invoked outside, the functions
+  exist, nothing finds them, and the error is a wall of `get_impl` template notes rather
+  than "no from_json".
+
+**Provenance, stated rather than assumed.** `HP = 10 + 5*ceil((BODY+WILL)/2)` and
+`Humanity = EMP*10` came from the project brief; one fan guide corroborates the HP formula
+and no official page stating either was found. Both are ONE expression in ONE function so
+a correction is a one-line change. Every numeric bound sits in an `UNCONFIRMED` block with
+a comment saying so - they are enforced for arithmetic safety, NOT claimed to match the
+book. Wound thresholds, DV tables, armour SP and cyberware humanity costs are deliberately
+**absent**, not guessed.
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |
