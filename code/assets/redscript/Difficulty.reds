@@ -91,6 +91,9 @@ public class MpDifficultyLock extends DelayCallback {
 @addField(SingleplayerMenuGameController)
 private let m_mpDifficultyArmed: Bool;
 
+// ungated: arms the difficulty lock as the MAIN MENU controller initialises, which is
+// necessarily before a session. It calls wrappedMethod() first and only then reads the
+// network system, so vanilla menu init is unchanged.
 @wrapMethod(SingleplayerMenuGameController)
 protected cb func OnInitialize() -> Bool {
   let result = wrappedMethod();

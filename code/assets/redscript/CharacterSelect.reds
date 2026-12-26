@@ -1181,6 +1181,9 @@ public func MpCsActionName(e: ref<inkPointerEvent>) -> String {
  * Escape now closes the selector and puts the menu back, and it is handled BEFORE anything
  * else so it cannot be swallowed.
  */
+// ungated: the character selector opens from the main menu, before any session exists.
+// It already falls through to vanilla on its own state - the first statement returns
+// wrappedMethod(e) unless our selector is open - so vanilla input is untouched otherwise.
 @wrapMethod(SingleplayerMenuGameController)
 protected cb func OnGlobalRelease(e: ref<inkPointerEvent>) -> Bool {
     if !this.m_csOpen {

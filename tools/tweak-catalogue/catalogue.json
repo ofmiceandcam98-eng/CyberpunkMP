@@ -1,0 +1,37 @@
+{
+  "generated": "2026-12-26",
+  "gameVersion": "2.51",
+  "source": {
+    "tweakFiles": 2753,
+    "headerlessFiles": 2,
+    "packages": 632,
+    "records": 75306,
+    "tweakdbBytes": null
+  },
+  "committedPackages": {
+    "AIQuickHackStatusEffect": 36,
+    "Ammo": 25,
+    "BaseStatusEffect": 1272,
+    "Character": 7913,
+    "GameplayRestriction": 103,
+    "Items": 11996,
+    "MappinUISpawnProfile": 6,
+    "Mappins": 212,
+    "MinimapMappinUIProfile": 10,
+    "QuickHack": 337,
+    "WorldMappinUIProfile": 19
+  },
+  "constants": {
+    "Price.RespecBase": {
+      "value": "2000",
+      "source": "base/gameplay/static_data/database/items/prices/price_modifiers.tweak"
+    },
+    "Price.RespecSinglePerk": {
+      "value": "200",
+      "source": "base/gameplay/static_data/database/items/prices/price_modifiers.tweak"
+    }
+  },
+  "notTweakIds": {
+    "Character.Player_Puppet": "a PREFIX, not a record: NetworkWorldSystem.cpp matches it with rfind(..., 0) == 0 to catch the whole Player_Puppet_Base / _Glamdoc / _Inventory / _Menu / _Photomode family"
+  }
+}

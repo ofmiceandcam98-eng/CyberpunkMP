@@ -42,6 +42,7 @@ import axios from 'axios'
 // deliberately Electron-free so they are testable standalone (manifest.selftest.mjs).
 // This file wires them to the network, the disk and the UI; the rules live there.
 import * as ManifestKit from './manifest.js'
+import { describeInstallConflicts } from './installhealth.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -2022,6 +2023,12 @@ async function verifyInstall () {
     if (missing.length > 0) {
       problems.push(`Missing required mods: ${missing.join(', ')}. Use "Install everything" in Settings.`)
     }
+
+    // Present on disk is not the same as loaded. Checked after the files, because the
+    // message only makes sense once we know the files are there: "installed, and the
+    // loader has been told to skip it" is a different problem from "not installed", and
+    // it is the one that produces a healthy-looking launcher over a modless game.
+    problems.push(...describeInstallConflicts(gameDir))
   }
 
   // Now the version question, separately from the integrity one.

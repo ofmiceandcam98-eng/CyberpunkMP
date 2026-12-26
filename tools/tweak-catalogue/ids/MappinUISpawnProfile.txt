@@ -1,0 +1,6 @@
+MappinUISpawnProfile.Always
+MappinUISpawnProfile.LongRange
+MappinUISpawnProfile.MediumRange
+MappinUISpawnProfile.ShortRange
+MappinUISpawnProfile.Stealth
+MappinUISpawnProfile.WorldEncounter
