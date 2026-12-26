@@ -2351,6 +2351,94 @@ cannot carry, both verified by a real clone). What the sweep actually found:
   it, but it is a flag for clients holding a cached manifest. Prefer bumping the version when
   the payload changes after publish.
 
+### THE GAME SHIPS ITS OWN SOURCES, AND THEY ARE ON CAM'S BOX (2026-12-26)
+
+The REDmod component is installed here, which changes what can be answered without running
+anything. It is a separate Steam depot, so this is per-machine — check before assuming.
+
+- **`tools\redmod\tweaks`** — the ENTIRE tweak database as plaintext. 2,753 `.tweak` files,
+  632 packages, 75,306 records. Records read `package X` plus `Name : Parent { flat = value; }`,
+  so a record id is `X.Name`. **No CET, no scc, no WolvenKit, no game launch.** CDPR rewrites
+  this tree on patch in lockstep with `tweakdb.bin`, so it refreshes itself.
+- **`tools\redmod\scripts`** — 2,111 vanilla `.script` sources, including every file the
+  citations in this map lean on (`player.script`, `vehicleComponent.script`, `vehicles.script`,
+  `scriptedPuppet.script`, `locomotionTransitions.script`).
+- **CITE BY SYMBOL, NOT BY LINE.** Measured: OPEN//77's code cites `player.script:7369` for
+  `OnZoneFactChanged`; in this dump 7369 is `GetGunshotRange` and the function is at 7744.
+  Every symbol they name EXISTS — only the line numbers drift between dumps and patches. This
+  map carries 38 citations of the same shape, so treat the line as a hint and the symbol as
+  the fact, and re-grep before relying on one.
+- `tools/tweak-catalogue/` turns the tweak tree into a committed catalogue (823 KB) that
+  Verify checks WITHOUT a game installed; only regeneration needs one. `Price.RespecBase` =
+  2000 and `Price.RespecSinglePerk` = 200, read off disk. Verified in passing: the frozen
+  note in `StarterKit.h` is still true on 2.51 — `Items.HandgunAmmo` does not exist,
+  `Ammo.HandgunAmmo` does.
+
+### PATCH 2.51 AND A RIVAL MOD BOTH BLOCK THE INSTALL (found 2026-12-26)
+
+Two independent reasons the mod cannot load on Cam's box. Neither is a fault in our code,
+and neither was visible to anything we had.
+
+- **RED4ext is told to skip us BY NAME.** `red4ext/config.ini` carries
+  `[plugins] ignored = ["Codeware", "CyberpunkMP", "input_loader", "zzzCyberpunkMP"]` —
+  both names ours could be matched by, plus two frameworks we need. OPEN//77's installer
+  writes it. The loader log then says `3 plugin(s) loaded` with none of them ours, while our
+  installer reports a clean install. Nothing in this repo had ever read that file.
+  Now checked by `code/launcher-lite/installhealth.js` (32 selftest checks), wired into
+  `verifyInstall`. It REPORTS rather than repairs on purpose: un-ignoring ourselves while
+  another multiplayer mod is installed would load two into one game instead of fixing
+  anything, and two launchers fighting over one config file is the worse bug.
+- **Our pinned loaders do not boot on 2.51.** Per OPEN//77's port notes shipped beside their
+  DLLs: 2.51 is a recompile with heavy inlining, 28 of the address-library entries ArchiveXL
+  1.28.6 uses are gone, and a stock build stops the game at start with *"Failed to find the
+  address for the hash (1523060616)"*. Their ports are public — `open77/1.28.6-cyberpunk-2.51`
+  of `Open2077/archive-xl`, `open77/1.12.0-cyberpunk-2.51` of `Open2077/tweak-xl`. **No 2.51
+  Codeware port is known and we depend on Codeware.** `manifest-source.json` still pins the
+  stock set at `supportedVersion: 2.31`, `enforce: warn`, so today it installs an unbootable
+  set. UNRESOLVED — see the Atlas.
+- 2.51 facts worth having: `GameVersion.Current` = 2510, file version `3.0.88.65183`,
+  `StatType::Count` is 1713 (was 1712) because 2.51 inserted `TripleTequilaStacks` at 1620.
+
+### FOUR GATES ADDED, AND ONE OF THEM HAD NEVER RUN (2026-12-26)
+
+- **Verify never ran the JS selftests at all.** `manifest.selftest.mjs` (105 checks) and
+  `redact.selftest.mjs` (37) have been committed for months and the gate ran neither.
+  Discovery is by glob now, so the next one is gated the day it lands.
+- **`CheckScripts.ps1` printed a bare `FAIL`** — no file, no line, no scc error — which is
+  the what/where/fix rule broken by the check that most needs it, and it cost a session's
+  diagnosis. Three different failures printed the same word. It now distinguishes a timeout
+  (naming the elapsed time, the file count, and the other mods' script folders in
+  `r6\scripts` that inflated the compile) from real compile errors from an early exit, and a
+  clean run reports its cost so a slow compile is visible BEFORE it becomes a timeout.
+  The default budget is 300s, was 120s: another multiplayer mod in `r6\scripts` took the
+  compile from ~60 files to 134 and blew it.
+  **And then the real cause turned up, which was not a compile error at all.** scc refuses a
+  `r6\cache\final.redscripts` produced by another toolchain: it logs *"The final.redscripts
+  file is not ours"*, opens a modal window titled **"REDscript migration"**, and blocks on it
+  forever - measured at 1 second of CPU across six minutes, no error, no progress, and an
+  unrequested dialog sitting on the screen. That is the scc dialog hazard in a SECOND form,
+  distinct from the compilation-failed box the script already guarded against. CheckScripts
+  now watches for that log line and fails in 2 seconds naming the cause, instead of waiting
+  out the budget and reporting "crashed", which was wrong. **WE STILL DO NOT KNOW WHETHER OUR
+  REDSCRIPT COMPILES ON 2.51** - getting a verdict needs a clean script cache, and Verify
+  cannot go green on this machine until it has one. See the Atlas.
+- **Tweak ids are mechanical now.** "DO NOT INVENT ITEM IDs" was a rule somebody had to
+  remember; an id the game does not know fails SILENTLY. `tools/tweak-catalogue` checks every
+  id our source hands the game against the committed catalogue AND against the records our own
+  `.tweak` files add. It took three rounds to stop lying — a C++ container named `Items`, then
+  nine ids quoted inside COMMENTS, then `Character.MaMuppet` reported as invented when we
+  declare it ourselves. That last one is the lesson: a check that fails a correct build teaches
+  people to ignore it.
+- **Hook gating is a RATCHET, not a rule.** `@wrapMethod` changes what the GAME does, so an
+  ungated one changes vanilla single-player for everybody — invisible, because multiplayer
+  works fine and only solo play is quietly wrong. Of 36 vanilla-altering hooks, 7 were gated
+  and 29 were not. A hard rule would be wrong (`MainMenu.PopulateMenuItemList` adds the
+  MULTIPLAYER entry and MUST run before anybody is connected), so `tools/hook-gate` fails only
+  when the count GROWS. Four menu hooks now carry `// ungated: <reason>`; the baseline is 25
+  and may only fall. OPEN//77's equivalent is one native predicate that follows the
+  authenticated session and is persisted nowhere, so disconnecting makes every wrapper fall
+  through to vanilla — that property is what ours should converge on.
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |
@@ -2484,7 +2572,8 @@ wrong question — the useful one is "which of these does it have".
 |---|---|---|
 | Compile redscript (`CheckScripts.ps1`) | `engine\tools\scc.exe`, from the **redscript prerequisite** | **YES** — `OK - redscript compiles` |
 | Live-install a build (`DevInstall.ps1`) | `red4ext\plugins\zzzCyberpunkMP` | **YES** |
-| Read VANILLA SCRIPT SOURCES | **REDmod DLC** → `<game>\tools\redmod\scripts` | **NO — not installed** |
+| Read VANILLA SCRIPT SOURCES | **REDmod DLC** → `<game>\tools\redmod\scripts` | zeldfep 2026-09-04: **NO**. Cam 2026-12-26: **YES** — 2,111 `.script` files |
+| Read the WHOLE TWEAK DATABASE | **REDmod DLC** → `<game>\tools\redmod\tweaks` | Cam 2026-12-26: **YES** — 2,753 `.tweak` files, 75,306 records |
 | Read map/world geometry, `.ent`, `gameHitShapeBVH` | WolvenKit (CLI buildable from source) | **NO — not installed** |
 | Verify prerequisite versions against the pins | the install itself | **YES** |
 

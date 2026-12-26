@@ -470,6 +470,8 @@ public func MpArmMenuReadyPoll() -> Void {
     GameInstance.GetDelaySystem(GetGameInstance()).DelayCallback(poll, 0.25, false);
 }
 
+// ungated: this ADDS the MULTIPLAYER entry to the main menu, so it has to run before
+// anybody is connected - a session gate here would remove the only way to start a session.
 @wrapMethod(SingleplayerMenuGameController)
 private func PopulateMenuItemList() -> Void {
     let network = GameInstance.GetNetworkWorldSystem();
@@ -652,6 +654,8 @@ private func PopulateMenuItemList() -> Void {
 // to be reached through ref or wref, and it aborts all compilation on one bad file. The
 // game then starts with no scripts at all - no menu entry, no chat, no HUD - while looking
 // like the mod simply did nothing. The .script dialect the game ships is not redscript.
+// ungated: handles the click on our own MULTIPLAYER entry, which only exists before a
+// session - gating it on a session would make the entry unclickable.
 @wrapMethod(SingleplayerMenuGameController)
 protected func HandleMenuItemActivate(data: ref<PauseMenuListItemData>) -> Bool {
     // Straight back in - no save picker.

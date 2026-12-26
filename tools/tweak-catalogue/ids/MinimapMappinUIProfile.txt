@@ -1,0 +1,10 @@
+MinimapMappinUIProfile.CPORemote
+MinimapMappinUIProfile.Courier
+MinimapMappinUIProfile.Default
+MinimapMappinUIProfile.DropPoint
+MinimapMappinUIProfile.FastTravel
+MinimapMappinUIProfile.GameplayRole
+MinimapMappinUIProfile.PreventionVehicle
+MinimapMappinUIProfile.Quest
+MinimapMappinUIProfile.Stealth
+MinimapMappinUIProfile.Vehicle

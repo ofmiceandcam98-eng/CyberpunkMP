@@ -420,10 +420,17 @@ if (-not $SkipTests) {
         & (Join-Path $PSScriptRoot "CheckScripts.ps1") | Out-Null
 
         if ($LASTEXITCODE -ne 0) {
-            Fail -Summary "redscript does not compile" `
-                 -What "one bad .reds aborts ALL script compilation, so the game starts with NO scripts - no menu entry, no chat, no HUD - while looking exactly like the mod silently doing nothing" `
-                 -Where "run .\tools\CheckScripts.ps1 for the file:line and the scc error" `
-                 -Fix "fix the reported file. UNRESOLVED_REF is usually a renamed local or a method that does not exist on that type - scc is the oracle for the game's API, so ask it rather than guessing"
+            # DO NOT ASSERT A CAUSE HERE. This used to say "fix the reported file,
+            # UNRESOLVED_REF is usually..." - which on 2026-12-26 printed directly beneath
+            # CheckScripts correctly reporting that scc never compiled anything, because
+            # another toolchain owned final.redscripts. Verify was then the only thing in
+            # the run that was lying, and it is the line people read first. CheckScripts
+            # knows which of its three failures happened; this one does not, so it says so
+            # and points at the report instead of inventing a diagnosis.
+            Fail -Summary "the redscript check did not pass - see its report directly above" `
+                 -What "either a .reds does not compile - which aborts ALL script compilation, so the game starts with no menu entry, no chat and no HUD while looking like the mod doing nothing - or scc never ran at all. The report above says which, and they need opposite fixes" `
+                 -Where "the what/where/fix block printed by CheckScripts immediately above this one" `
+                 -Fix "follow that block. For the whole scc log: .\tools\CheckScripts.ps1 -Full"
         }
         else {
             Pass "redscript compiles"
@@ -531,6 +538,98 @@ if (-not $SkipTests) {
                  -Fix "run it directly for the full output: xmake lua tools\tests\$($t.Name)"
         }
         else { Pass "$($t.BaseName): $luaOk checks" }
+    }
+
+    # TweakDB ids: does every record our code names actually exist?
+    #
+    # "DO NOT INVENT ITEM IDs" was a rule somebody had to remember. An id the game does
+    # not know fails SILENTLY - the item simply never appears - so a typo in a starter kit
+    # survives every other check in this file and reaches a player as missing trousers.
+    #
+    # Reads a committed catalogue generated from the game's own plaintext tweak sources,
+    # so a machine with no game still gates the rule; only REGENERATION needs the game.
+    if ((Get-Command node -ErrorAction SilentlyContinue) -and
+        (Test-Path (Join-Path $Repo "tools\tweak-catalogue\generate.mjs"))) {
+
+        Head "tweak ids"
+        $r = & node (Join-Path $Repo "tools\tweak-catalogue\generate.mjs") --check 2>&1
+
+        if ($LASTEXITCODE -ne 0) {
+            $where = ($r | Select-String -Pattern "where" | ForEach-Object { $_.Line.Trim() }) -join ' ;; '
+            Fail -Summary "a tweak id in our source does not exist in the game's database" `
+                 -What "the record is never found at runtime, so whatever uses it does nothing at all and no other check notices" `
+                 -Where $where `
+                 -Fix "run it for the full report: node tools\tweak-catalogue\generate.mjs --check"
+        }
+        else { Pass (($r | Select-Object -First 1) -replace '^ok\s+', '') }
+    }
+
+    # Hook gating: does a new @wrapMethod silently change vanilla single-player?
+    #
+    # A ratchet, not a rule - some hooks MUST be ungated (the MULTIPLAYER menu entry has to
+    # exist before anybody is connected), so the count may fall but never rise. A new hook
+    # has to carry a session gate or say in one line why it does not.
+    if ((Get-Command node -ErrorAction SilentlyContinue) -and
+        (Test-Path (Join-Path $Repo "tools\hook-gate\check.mjs"))) {
+
+        Head "hook gating"
+        $r = & node (Join-Path $Repo "tools\hook-gate\check.mjs") 2>&1
+
+        if ($LASTEXITCODE -ne 0) {
+            $where = ($r | Select-String -Pattern "redscript/" | ForEach-Object { $_.Line.Trim() }) -join ' ;; '
+            Fail -Summary "a new hook changes vanilla single-player with no session gate" `
+                 -What "install the mod, never connect, and the game behaves differently - invisible, because multiplayer works fine and only solo play is quietly wrong" `
+                 -Where $where `
+                 -Fix "gate it on IsConnected(), or put '// ungated: <why>' above it. Full list: node tools\hook-gate\check.mjs --list"
+        }
+        else { Pass (($r | Select-Object -First 1) -replace '^ok\s+', '') }
+    }
+
+    # Node selftests, discovered rather than listed.
+    #
+    # Three of these existed and NONE of them was gated - manifest.selftest.mjs has been
+    # in the tree since the signed-manifest work and Verify never ran it once, so the
+    # rules it proves were protected only by somebody remembering to type the command.
+    # Discovery by glob rather than a list, because a list is the thing that goes stale:
+    # the next selftest somebody writes is gated the moment it lands.
+    #
+    # OUTSIDE the MSVC branch, like the lua tests: these need node, not a C++ compiler.
+    $node = (Get-Command node -ErrorAction SilentlyContinue).Source
+
+    if (-not $node) {
+        Write-Host "  !!    no node found - JS selftests SKIPPED" -ForegroundColor Yellow
+    }
+    else {
+        $selftests = Get-ChildItem (Join-Path $Repo "code") -Recurse -Filter "*.selftest.mjs" `
+                     -ErrorAction SilentlyContinue |
+                     Where-Object { $_.FullName -notmatch '\\node_modules\\' }
+
+        if (-not $selftests) {
+            Fail -Summary "no JS selftests were found at all" `
+                 -What "three are committed under code\, so finding none means the glob or the checkout is wrong and every rule they prove is currently unguarded" `
+                 -Where "expected code\**\*.selftest.mjs" `
+                 -Fix "check the files are still there: Get-ChildItem code -Recurse -Filter *.selftest.mjs"
+        }
+
+        foreach ($t in $selftests) {
+            # Run from the file's own folder: these import siblings by relative path and
+            # some resolve node_modules from there.
+            Push-Location $t.Directory
+            $r = & $node $t.Name 2>&1
+            $code = $LASTEXITCODE
+            Pop-Location
+
+            $jsFailed = $r | Select-String -Pattern "FAIL|failed" | Where-Object { $_.Line -notmatch '0 failed' }
+            $summary = ($r | Select-String -Pattern "passed" | Select-Object -Last 1).Line
+
+            if ($code -ne 0) {
+                Fail -Summary "$($t.BaseName): failing" `
+                     -What "a rule this project relies on is no longer true, and it is one nothing else checks - these cover manifest signing, feed redaction and whether an install can actually load" `
+                     -Where (($jsFailed | ForEach-Object { $_.Line.Trim() } | Select-Object -First 5) -join ' ;; ') `
+                     -Fix "run it directly for the full output: cd $($t.Directory.FullName); node $($t.Name)"
+            }
+            else { Pass "$($t.BaseName): $($summary.Trim())" }
+        }
     }
 }
 

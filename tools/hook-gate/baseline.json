@@ -1,0 +1,11 @@
+{
+  "note": "Maximum ungated @wrapMethod/@replaceMethod hooks. This number may go DOWN when a hook gets a session gate or a documented \"// ungated:\" reason. Raising it means shipping a new hook that silently changes vanilla single-player - do not.",
+  "maxUngated": 25,
+  "blessed": "2026-12-26",
+  "counted": {
+    "total": 36,
+    "gated": 7,
+    "exempt": 4,
+    "ungated": 25
+  }
+}
