@@ -1796,8 +1796,24 @@ void NetworkWorldSystem::DressLocalBodyFromStoredLook(bool aReplaceTemplateKeys)
     // consume to the byte: garbage keys reaching the changer is a crash, not a wrong face.
     const auto load = [](const Vector<uint8_t>& aBytes, const char* acpWhat)
     {
+        // Guarded, for the same reason the remote path is (AppearanceSystem.cpp:360). Hash
+        // 2710710832 is GONE on 2.51, and a raw call through an unresolved address does not
+        // return an error - RED4ext's resolver calls TerminateProcess, so the game vanishes
+        // with no log line and no dump. Degrading to a null handle lets the branch below
+        // report it and the player keep their session.
         Red::Handle<Red::game::ui::CharacterCustomizationState> state;
-        CreateHandle_CharacterCustomizationState(&state);
+
+        if (const auto createHandle = NcoGuardedAddress::TryGet<kHash_CreateHandle_CharacterCustomizationState,
+                                                               CreateHandle_CharacterCustomizationState_t>())
+        {
+            createHandle(&state);
+        }
+        else
+        {
+            spdlog::error("[Character] local dressing: CreateHandle_CharacterCustomizationState (hash {}) "
+                          "is not in this game build's address library. Run tools/address-sweep/Sweep.ps1.",
+                          kHash_CreateHandle_CharacterCustomizationState);
+        }
 
         if (!state.instance)
         {
