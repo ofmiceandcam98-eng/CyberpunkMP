@@ -1156,6 +1156,25 @@ void GameServer::AdmitPlayer(const ConnectionId aConnectionId, const std::string
         // has-a-character branch would tell everybody except the person about to create one.
         response.set_character_slots(PlayerStore::SlotsForLevel(aLevel));
 
+        // AN ACCOUNT WITH CHARACTERS IS NEVER PLAYED OUT OF AN EMPTY SLOT.
+        //
+        // Repaired here, before anything reads the active slot for this session - the login
+        // roster's is_active flag, the spawn that follows, and every save after it all take
+        // their answer from it, so a hole has to be closed upstream of all three or they
+        // disagree about who arrived.
+        //
+        // This is the OTHER half of the pajeet loop. That fix made the login roster carry
+        // every slot, so the selector stopped drawing an account's characters as empty. It
+        // did not stop the SERVER playing the empty slot: FindCharacter reads the active
+        // one, so a dangling pointer still made Level read "brand-new character", relocate
+        // them to arrivals, and let the first appearance save mint a stranger into the hole
+        // - a new character every session with the real one sitting untouched beside it.
+        //
+        // Safe at this exact point and nowhere later: a creation in flight belongs to a
+        // connection, and this runs before this connection has one. See
+        // PlayerStore::RepointActiveSlot for every way the pointer is left dangling.
+        m_players.HealActiveSlot(acDiscordId);
+
         // EVERY character, with slot and is_active - the same roster NotifyCharacterList
         // sends (one builder, ChatSystem::RosterOf). This sent only the ACTIVE slot's
         // character, so an account pointed at an empty slot heard "no characters" at login:

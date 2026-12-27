@@ -241,6 +241,13 @@ struct PlayerStore
             // Retired characters are included, as above - they can still be restored.
             uint32_t collapsed = 0;
 
+            // Accounts pointed at a slot with nobody in it, repaired here for the same
+            // reason ids are assigned here: the damage happens on the next SPAWN, not on
+            // the next save, so "fixed when something changes" would leave every affected
+            // account minting a fresh character on every join until they happened to visit
+            // a ripperdoc. See RepointActiveSlot.
+            int repointed = 0;
+
             for (auto& record : m_records)
             {
                 for (auto* list : {&record.Characters, &record.RetiredCharacters})
@@ -256,6 +263,9 @@ struct PlayerStore
                         collapsed += Economy::NormaliseInventory(character);
                     }
                 }
+
+                if (RepointActiveSlot(record))
+                    ++repointed;
             }
 
             if (collapsed > 0)
@@ -270,7 +280,7 @@ struct PlayerStore
                              collapsed);
             }
 
-            if (assigned > 0 || collapsed > 0)
+            if (assigned > 0 || collapsed > 0 || repointed > 0)
             {
                 // Written straight back out. Ids generated but never persisted would be
                 // different on every restart, which is worse than not having them - an id
@@ -278,11 +288,20 @@ struct PlayerStore
                 // Written straight back out for the collapse too: a normalisation held only in
                 // memory would be redone on every restart, and the warning above would cry
                 // duplicate-stacks-found forever on a file that was never actually repaired.
+                // And for the repoint, for the strongest version of the same reason: a repair
+                // held only in memory would be undone by the next restart, so the account
+                // would go back to minting a character a session.
                 m_dirty = true;
                 Flush();
 
                 if (assigned > 0)
                     spdlog::info("Gave {} existing character(s) a permanent id", assigned);
+
+                if (repointed > 0)
+                    spdlog::warn("Repointed {} account(s) away from an empty active slot - each "
+                                 "would otherwise have been handed a brand-new character on "
+                                 "their next join",
+                                 repointed);
             }
         }
         catch (const std::exception& e)
@@ -1018,6 +1037,102 @@ struct PlayerStore
     {
         const auto* pRecord = Find(acDiscordId);
         return pRecord ? pRecord->ActiveSlot : 0;
+    }
+
+    /**
+     * THE RULE: an account that HAS characters is never left pointed at a hole.
+     *
+     * "Make a new character every single session" is this one state, and it is durable.
+     * SelectSlot deliberately accepts an empty slot - that is the whole mechanism for
+     * ADDING a character rather than replacing one (see its note) - but the arming is
+     * session-shaped and the storage is not. ActiveSlot is persisted, and nothing ever
+     * un-points it, so every way a creation fails to complete leaves the pointer aimed at
+     * nobody forever:
+     *
+     *   - the selector arms "create in empty slot N" and the player quits, crashes, or
+     *     never finishes the creator (test.116, 2026-12-08: a stray click at the moment the
+     *     selector opened armed slot 2 on its own, and the next connect came back
+     *     "active slot 1 (EMPTY)" - Atlas
+     *     the-character-selector-acts-on-the-click-that-opened-it-and);
+     *   - "/character new" points at the first free slot and says so, and the player never
+     *     goes to a ripperdoc;
+     *   - the character in the active slot is retired or deleted.
+     *
+     * What that costs on EVERY later session, with the character still sitting safely in
+     * another slot:
+     *
+     *   1. FindCharacter(discordId) answers null, because it reads the ACTIVE slot.
+     *   2. Level::HandleSpawnCharacterRequest therefore reads bornThisSession == true,
+     *      relocates them to the arrivals point and sets RelocatedAwaitingRecord.
+     *   3. HandleSaveCharacterRequest also sees null, so it starts from CharacterRecord{}
+     *      instead of the stored one and writes it to ActiveSlotFor() - MINTING A NEW
+     *      CHARACTER into the empty slot from whatever body is standing there.
+     *
+     * So the record is saved, the login roster is correct, and the player is still handed a
+     * stranger every time. The pajeet-vanishes fix made the selector SHOW the real
+     * characters; it did not stop the server playing and saving an empty slot.
+     *
+     * The repair cannot cancel a creation that is genuinely in flight, because a creation
+     * lives inside one connection and this is only ever called BEFORE one exists - at load,
+     * and at the moment an account is admitted. By then any arming from an earlier session
+     * is not in flight; it is debris.
+     *
+     * Deliberately NOT applied to an account with no characters at all: slot 0 is the right
+     * place for a brand-new account's first character, and there is no occupied slot to
+     * point at.
+     *
+     * The lowest occupied slot, not the newest. It is stable across restarts and does not
+     * depend on a timestamp, which is the field a crash or a clock skew makes a lie.
+     */
+    static bool RepointActiveSlot(PlayerRecord& aRecord)
+    {
+        if (aRecord.Characters.empty())
+            return false;
+
+        int lowest = -1;
+
+        for (const auto& character : aRecord.Characters)
+        {
+            if (character.Slot == aRecord.ActiveSlot)
+                return false;   // pointed at a real character - nothing to do
+
+            if (lowest < 0 || character.Slot < lowest)
+                lowest = character.Slot;
+        }
+
+        if (lowest < 0 || lowest == aRecord.ActiveSlot)
+            return false;
+
+        spdlog::warn("[Character] account {} was pointed at EMPTY slot {} while holding {} "
+                     "character(s) - repointed at slot {} ('{}'). Left alone, the next spawn "
+                     "would have read that hole as a brand-new character, relocated them to "
+                     "the arrivals point, and saved whatever body arrived into the empty slot.",
+                     aRecord.DiscordId, aRecord.ActiveSlot, aRecord.Characters.size(), lowest,
+                     aRecord.Characters.front().Name.empty() ? "unnamed"
+                                                             : aRecord.Characters.front().Name.c_str());
+
+        aRecord.ActiveSlot = lowest;
+        return true;
+    }
+
+    /**
+     * Repair one account, written through immediately.
+     *
+     * Called at admission, which is the last moment before anything reads the active slot
+     * for this session and the first moment the server knows which account has arrived. A
+     * restart-time repair alone would miss the account that armed an empty slot and
+     * reconnected without the server going down.
+     */
+    bool HealActiveSlot(const std::string& acDiscordId)
+    {
+        auto* pRecord = FindMutable(acDiscordId);
+
+        if (!pRecord || !RepointActiveSlot(*pRecord))
+            return false;
+
+        m_dirty = true;
+        Flush();
+        return true;
     }
 
     /**
