@@ -235,6 +235,52 @@ manifest/modlist sections below - those are as of 2026-08-26 still.
   staff` and `>= admin`, and still gets four slots.
 
 
+### A character every session: the account was being played out of an empty slot (2026-12-27, Cam stream)
+
+- **`PlayerRecord::ActiveSlot` could point at a slot with nobody in it, and nothing ever
+  un-pointed it.** That one durable state IS "make a new character every single session".
+  `SelectSlot` accepts an empty slot on purpose — it is the whole mechanism for ADDING a
+  character rather than replacing one — but the arming is session-shaped and the storage is
+  not, so every way a creation fails to finish left the pointer aimed at nobody permanently:
+  the selector arming "create in empty slot N" and the player quitting, `/character new`
+  pointing at a free slot that is never used, or the active slot's character being retired.
+- **Why the record looked healthy the whole time.** It WAS saved and the login roster WAS
+  correct. `FindCharacter` reads the ACTIVE slot, so it answered null — whereupon
+  `Level::HandleSpawnCharacterRequest` read `bornThisSession` and relocated the player to the
+  arrivals point as if newly created, and `HandleSaveCharacterRequest` also saw null, started
+  from `CharacterRecord{}` instead of the stored record, and wrote it to `ActiveSlotFor()`,
+  **minting a new character into the hole out of whatever body was standing there.**
+- **This is the SECOND HALF of the pajeet loop.** The first half made the login roster carry
+  every slot so the selector stopped drawing an account's characters as empty. It touched
+  none of the three steps above, which is why the symptom survived it.
+- **Fixed by `PlayerStore::RepointActiveSlot`** — an account that HAS characters is never
+  left pointed at a hole; it moves to the lowest OCCUPIED slot. Lowest, not newest: stable
+  across restarts and not dependent on a timestamp, which a crash or clock skew makes a lie.
+  Called from exactly two places — `PlayerStore::Load` (in the same repair pass that backfills
+  ids and collapses stacks, written back out with them) and `GameServer::AdmitPlayer` (which
+  covers a reconnect with no restart in between). **It cannot cancel a creation in flight**: a
+  creation belongs to a connection, and both call sites run before this connection has one.
+  An account with NO characters is deliberately left alone — slot 0 is where its first
+  character belongs and there is no occupied slot to point at.
+- **The trigger is still open, and it is UI rather than storage.** Atlas
+  `the-character-selector-acts-on-the-click-that-opened-it-and`: the selector acts on the
+  click that opened it and can arm an empty slot on its own (test.116, 2026-12-08). The fix
+  above makes that self-healing by the next session rather than permanent; it does not save
+  the session it happens in. Deliberately not touched here — the UI is being reworked.
+- **Discord off means NOTHING is saved, and the operator was never told.** `Discord.Enabled`
+  defaults to FALSE in `Config.h` while `config/server.example.json` sets it true, so a server
+  stood up from the defaults admits every player with an EMPTY Discord id — and `Remember`,
+  `SaveCharacter`, `Find`, `FindMutable` and the login roster all return at their empty-id
+  guard. The player was told at the moment it bit; the operator got one `info` line reading
+  "Discord verification disabled", which does not say persistence is off. Now one loud
+  start-up warning naming the field and the file.
+- **Verified**: `tools/tests/active_slot_heal_test.cpp`, 29 checks, 0 failures, /W4 clean, and
+  **falsified** — `RepointActiveSlot` was made to return false, 11 of 29 failed, the break was
+  reverted and the file confirmed byte-identical by SHA256. Ten neighbouring C++ suites still
+  pass (characterslots, persistence_safety, playerstore_migration, characterlifecycle,
+  reentry_spawn, economyfields, legacymetadata, authority, economymigration, revision).
+  **Still not runtime-tested** — no two-client session has ever run.
+
 ### The integration branch, and the contracts other people build against (2026-12-27, Cam stream)
 
 - **`feat/red-statblock-engine` was 144 commits BEHIND `fork/main`.** Everything built on it
