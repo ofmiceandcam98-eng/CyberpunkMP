@@ -658,6 +658,30 @@ let m_csPointerGen: Int32;
 @addField(SingleplayerMenuGameController)
 let m_csPointerEaten: Int32;
 
+/*
+ * WHETHER THE CARET HAS BEEN PUT SOMEWHERE ON PURPOSE, as opposed to still sitting where an
+ * Int32 field starts.
+ *
+ * THE BUG THIS EXISTS FOR: m_csCursor is 0 before anybody touches it, and 0 is a perfectly
+ * valid slot - so "nobody has placed this yet" and "the player is looking at card 1" were
+ * the same value, and the screen could not tell them apart. The repair in MpCsOpen only
+ * fires when the caret is OUT OF RANGE (`< 0 || >= unlocked`), which 0 never is while at
+ * least one slot is unlocked. So MpCsActiveSlot - the function whose entire job is to
+ * answer "which slot is this account actually playing" - was only ever reachable after a
+ * delete pushed the caret off the end, and never on the open that matters.
+ *
+ * An account whose character is not in slot 0 therefore opened this screen with the caret on
+ * an EMPTY card: an empty dossier, ENTER NIGHT CITY aimed at nothing, and a second click
+ * running the creator. That is this screen doing the exact opposite of the thing it exists
+ * for. It is reachable for anybody whose slot 0 was deleted, and zeldfep's account was left
+ * at 'active slot 1 (EMPTY)' by the click bug above, so it is not hypothetical.
+ *
+ * Cleared by MpCsClose, so every visit to the screen asks the server again rather than
+ * trusting a caret from a session that has since changed underneath it.
+ */
+@addField(SingleplayerMenuGameController)
+let m_csCursorPlaced: Bool;
+
 /**
  * THE MENU GOES AWAY WHILE THE SELECTOR IS UP.
  *
@@ -1002,8 +1026,33 @@ public func MpCsOpen() -> Void {
     // Keep the caret on something real, and never on a slot this account cannot use. It can
     // point at a retired slot after a delete, and a dossier describing a character that is
     // no longer there is worse than no dossier.
-    if this.m_csCursor < 0 || this.m_csCursor >= unlocked {
+    //
+    // AND OPEN ON THE CHARACTER THEY ALREADY HAVE. The out-of-range test alone could not do
+    // that, because an unplaced caret reads as 0 and 0 is in range - see m_csCursorPlaced for
+    // what that cost. MpCsActiveSlot is the server's answer: the slot it says is in play, or
+    // the first one with somebody in it.
+    if !this.m_csCursorPlaced || this.m_csCursor < 0 || this.m_csCursor >= unlocked {
         this.m_csCursor = this.MpCsActiveSlot();
+
+        /*
+         * PLACED ONLY AGAINST A ROSTER THAT HAS ARRIVED, and this is the half that is easy
+         * to get wrong.
+         *
+         * The roster can land AFTER the first open - it was measured at ~7 seconds late on
+         * test.20 (Atlas the-selector-takes-7-seconds-to-draw-after-connect-gated-beh). A
+         * caret latched against an empty roster would be latched onto slot 0, and the
+         * rebuild that finally carries the character would leave it there - which is the
+         * bug this block is fixing, arriving by a slower road.
+         *
+         * So an empty roster does not count as placed: every rebuild re-asks until one of
+         * them has something to answer with. A player moving the caret themselves latches it
+         * unconditionally (MpCsSelect, MpCsStep), because their own choice outranks the
+         * server's idea of which character is active.
+         */
+        this.m_csCursorPlaced = network.GetRosterCount() > 0u;
+
+        MpCsLog(s"caret placed on slot \(this.m_csCursor + 1) from the server's active slot" +
+                s" (roster holds \(network.GetRosterCount()), latched=\(this.m_csCursorPlaced))");
     }
 
     let slot = 0;
@@ -1116,6 +1165,12 @@ public func MpCsClose() -> Void {
     this.MpCsShowMenuList();
     this.m_csOpen = false;
     this.m_csLocked = false;
+
+    // Let the caret be re-read from the server next time. The roster can change while this
+    // screen is down - a delete, a switch, a character created in the game's own creator -
+    // and a caret carried over from the last visit would be pointing at whatever used to be
+    // there. Re-placing costs one read of a list that is already in memory.
+    this.m_csCursorPlaced = false;
 }
 
 /**
@@ -1618,6 +1673,9 @@ public func MpCsStep(delta: Int32) -> Void {
     }
 
     this.m_csCursor = next;
+    // Their own choice, so it outranks the server's active slot from here on - the rebuild
+    // below must not snap the caret back to whoever the server thinks is in play.
+    this.m_csCursorPlaced = true;
     this.m_csCreateArmed = false;
     this.m_csDeleteArmed = false;
 
@@ -2195,6 +2253,10 @@ public func MpCsSelect(slot: Int32) -> Void {
     }
 
     this.m_csCursor = slot;
+    // Their own choice, so it outranks the server's active slot from here on - without this
+    // the rebuild at the end of this function would re-place the caret and a click on a card
+    // would appear to do nothing.
+    this.m_csCursorPlaced = true;
     this.m_csCreateArmed = false;
     this.m_csDeleteArmed = false;
 
