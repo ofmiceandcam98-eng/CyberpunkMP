@@ -21,6 +21,7 @@
 // Every assertion is read back through a FRESH PlayerStore, never by asking the store that
 // just wrote. A store reporting its own memory is exactly the failure these exist to catch.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -515,6 +516,64 @@ int main()
         const auto* pBack = ActiveCharacter(check);
         Expect(pBack && pBack->Money == 48219 && pBack->Inventory.size() == 3,
                "and the character is exactly as it was");
+    }
+
+    std::printf("\n-- 6. the handler actually calls the guard -----------------------\n\n");
+
+    {
+        /*
+         * A guard nothing calls is a guard that passes its own tests forever.
+         *
+         * Section 3 proves WouldWipeStoredInventory decides correctly. It cannot prove
+         * HandleSaveCharacterRequest asks it, because that handler needs a world, a
+         * connection and the whole server to link - so the wiring is checked in the SOURCE,
+         * the same way reentry_spawn_test guards the sentences a regression has to delete.
+         * This is a guard against a tidy-up, not a proof that the handler runs.
+         *
+         * Both halves are checked. The call alone would still pass if somebody rebuilt the
+         * inventory unconditionally underneath it, so the rebuild being inside the else is
+         * checked too - that is where the wipe actually happened.
+         */
+        const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+
+        std::string source;
+        {
+            std::ifstream file(root / "code/server/native/Systems/ChatSystem.cpp", std::ios::binary);
+            std::ostringstream buffer;
+            buffer << file.rdbuf();
+            source = buffer.str();
+        }
+
+        // CRLF out. Git hands this file back with Windows line endings on a Windows
+        // checkout and Unix ones in the container, and a guard that matched only one of
+        // those would report the wiring missing on the other - which reads as the fix
+        // having been removed.
+        source.erase(std::remove(source.begin(), source.end(), '\r'), source.end());
+
+        Expect(!source.empty(),
+               "ChatSystem.cpp is where it was - a moved file means this guard stopped "
+               "guarding anything");
+
+        // The ASSIGNMENT, not the name. The name also appears in the comment above the call
+        // ("See CharacterRecord::WouldWipeStoredInventory for why..."), so searching for it
+        // alone would keep passing after somebody deleted the call and left the comment -
+        // which is exactly the shape a tidy-up takes.
+        const auto call = source.find("keepStoredItems = CharacterRecord::WouldWipeStoredInventory");
+
+        Expect(call != std::string::npos,
+               "HandleSaveCharacterRequest still ASKS the guard before touching possessions");
+
+        const auto clear = source.find("character.Inventory.clear()");
+
+        Expect(clear != std::string::npos && call < clear,
+               "and asks it BEFORE the clear, not after - the order is the whole fix");
+
+        // The refusal branch keeps the stored items by doing nothing, so what proves it is
+        // still wired is the clear sitting under an else.
+        const auto guarded = source.find("else\n        {\n            character.Inventory.clear()");
+
+        Expect(guarded != std::string::npos,
+               "and the clear is inside the else, so a refusal leaves the record alone");
     }
 
     std::filesystem::remove_all(dir, ec);
