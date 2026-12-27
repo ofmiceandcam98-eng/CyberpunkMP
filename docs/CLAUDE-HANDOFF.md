@@ -177,6 +177,32 @@ export PATH="$PATH:/c/Program Files/GitHub CLI"
 once: `xmake f -p windows -a x64 --vs_sdkver=10.0.22621.0`. Pins are load-bearing (SDK
 10.0.22621, protobuf-cpp 29.3, pnpm 9) — see CONTRIBUTING.md.
 
+**Building from an agent worktree (`.claude/worktrees/agent-*`) needs TWO extra things,
+and without either one "it compiles" is not evidence of anything.** Both were found the
+hard way on 2026-12-27 and are on the Atlas.
+
+1. **Pass `-P .` to every xmake command.** The worktrees sit INSIDE the main checkout, so
+   xmake walks up, finds the repo-root `xmake.lua` first and builds **the main checkout** —
+   which is somebody else's branch. It says so, once, in yellow
+   (`warning: You are working in the project directory(C:\Users\Cam\CyberpunkMP) ...`),
+   then compiles happily with relative paths that look exactly right and exits 0.
+   ```
+   xmake f -P . -p windows -a x64 --vs_sdkver=10.0.22621.0
+   xmake build -P . -j 4 Client
+   ```
+2. **`git submodule update --init --recursive`.** `git worktree` does not populate
+   submodules, so `vendor/{ArchiveXL,Codeware,TweakXL}` start EMPTY while
+   `vendor/RED4ext.SDK` (vendored directly) is present — which makes the tree look fine.
+   The failure arrives ~90% of the way in as
+   `Main.cpp(2): fatal error C1083: Cannot open include file: 'ArchiveXL/support/red4ext/ArchiveXL.hpp'`,
+   which reads like a repo include-path bug rather than an incomplete checkout.
+   `git submodule status` showing a leading `-` on any line is the tell.
+
+   Done right, `Client` links in ~73s and leaves
+   `build/windows/x64/release/CyberpunkMP.dll` **inside the worktree** — check its path and
+   timestamp, not the exit code; the main checkout has a `CyberpunkMP.dll` at that same
+   relative path and confusing the two is the whole trap.
+
 **Verify before shipping** (crew rule): `.\tools\Verify.ps1` — 116 checks incl.
 `tools/tests/*.cpp` (auto-discovered; a new test file is picked up with no wiring).
 `-SkipTests` for static checks only. `-SkipVerify` is for a FALSE POSITIVE only; every
