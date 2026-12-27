@@ -72,8 +72,8 @@ public class EmoteSelector extends inkLogicController {
     // setMenuModeEvent.Init(inkMenuMode.HubMenu, inkMenuState.Enabled);
     // this.QueueBroadcastEvent(setMenuModeEvent);
 
-    // this.m_leftMargin = new inkMargin(35.00, 10.00, 0.00, 0.00);
-    // this.m_rightMargin = new inkMargin(1400.00, 10.00, 0.00, 0.00);
+    // this.m_leftMargin = inkMargin(35.00, 10.00, 0.00, 0.00);
+    // this.m_rightMargin = inkMargin(1400.00, 10.00, 0.00, 0.00);
     // this.m_pulseAnim = new PulseAnimation();
     // this.m_pulseAnim.Configure(inkWidgetRef.Get(this.m_callsQuestFlag), 1.00, 0.20, 0.60);
     let emote = new EmoteData();
@@ -112,7 +112,7 @@ public class EmoteSelector extends inkLogicController {
     // this.RegisterToGlobalInputCallback(n"OnPostOnRelative", this, n"OnMouseInput");
 
     // let evt = new inkMenuLayer_SetCursorVisibility();
-    // evt.Init(true, new Vector2(0.50, 0.50));
+    // evt.Init(true, Vector2(0.50, 0.50));
     // this.QueueEvent(evt);
 
     // this.SetCursorOverWidget(this.GetRootWidget());
@@ -138,7 +138,7 @@ public class EmoteSelector extends inkLogicController {
     // this.QueueBroadcastEvent(setMenuModeEvent);
 
     // let evt = new inkMenuLayer_SetCursorVisibility();
-    // evt.Init(false, new Vector2(0.50, 0.50));
+    // evt.Init(false, Vector2(0.50, 0.50));
     // this.QueueEvent(evt);
 
     // this.UnregisterFromGlobalInputCallback(n"OnPostOnAxis", this, n"OnGlobalAxisInput");
@@ -170,13 +170,13 @@ public class EmoteSelector extends inkLogicController {
     // if applyChange && centerIconOldMargin.left == 0.00 && centerIconOldMargin.top == 0.00 {
     //   this.m_indicator.SetVisible(true);
     // };
-    let vector = new Vector4(centerIconOldMargin.left, centerIconOldMargin.top, 0, 0);
+    let vector = Vector4(centerIconOldMargin.left, centerIconOldMargin.top, 0, 0);
     if Vector4.Length(vector) > 300.0 {
       let angle = (RoundF((Rad2Deg(AtanF(-vector.X, vector.Y)) + 180.0) * 8.0 / 360.0 + 0.5) + 8) % 8;
       this.m_listController.SetSelectedIndex(angle, false);
       // this.m_indicator.SetVisible(false);
       this.m_indicator.SetOpacity(0.1);
-      // this.m_indicator.SetMargin(new inkMargin(0.0, 0.0, 0.0, 0.0));
+      // this.m_indicator.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
     } else {
       // this.m_indicator.SetVisible(true);
       this.m_listController.SetSelectedIndex(-1, true);

@@ -2446,16 +2446,55 @@ and neither was visible to anything we had.
   clean run reports its cost so a slow compile is visible BEFORE it becomes a timeout.
   The default budget is 300s, was 120s: another multiplayer mod in `r6\scripts` took the
   compile from ~60 files to 134 and blew it.
-  **And then the real cause turned up, which was not a compile error at all.** scc refuses a
-  `r6\cache\final.redscripts` produced by another toolchain: it logs *"The final.redscripts
-  file is not ours"*, opens a modal window titled **"REDscript migration"**, and blocks on it
-  forever - measured at 1 second of CPU across six minutes, no error, no progress, and an
-  unrequested dialog sitting on the screen. That is the scc dialog hazard in a SECOND form,
-  distinct from the compilation-failed box the script already guarded against. CheckScripts
-  now watches for that log line and fails in 2 seconds naming the cause, instead of waiting
-  out the budget and reporting "crashed", which was wrong. **WE STILL DO NOT KNOW WHETHER OUR
-  REDSCRIPT COMPILES ON 2.51** - getting a verdict needs a clean script cache, and Verify
-  cannot go green on this machine until it has one. See the Atlas.
+  **A SECOND DIALOG IS REAL; THE FIRST DIAGNOSIS OF IT WAS NOT - CORRECTED 2026-12-26.**
+  scc does block on a modal window titled **"REDscript migration"** - 1 second of CPU across
+  six minutes, no error, no progress, an unrequested dialog on screen. That part held. **The
+  cause written here originally did not.** It claimed scc refuses a `final.redscripts` written
+  by another toolchain, and the gate keyed on the log line *"The final.redscripts file is not
+  ours"*. That line is tagged **`[INFO]`** and scc carries straight past it - the next line is
+  `Compiling 134 files:` with the whole list. redscript prints it whenever it backs up a cache
+  it did not write, i.e. on **every clean install**. So the gate matched on the first 250 ms
+  poll of every run, killed a healthy compile, and printed a cause ("another toolchain owns
+  the cache, verify through Steam") that was not the problem. Both caches here are
+  byte-identical, same md5. **A gate that fails a healthy build is worse than no gate**: it
+  teaches people to reach for `-SkipVerify`, the one habit that must never form.
+
+  The gate now keys on what a blocked process actually looks like - **output that has stopped
+  growing while the process accrues essentially no CPU**. A compile burns processor time; a
+  modal window does not. The window is `-StallSeconds`, default 45, and a long-but-working
+  compile re-arms rather than being killed for being slow.
+
+  **ANSWERED 2026-12-26: our redscript DOES compile on 2.51.** The stall was our own source,
+  not the cache. REDscript 1.0 constructs structs *without* `new`; migrating the 5 real struct
+  types (`HDRColor`, `inkMargin`, `Vector2`, `Vector4`, `EulerAngles`, 78 sites) and deleting
+  three `native func FTLog` redeclarations took it from stalling to **4 seconds and 0 errors
+  in our 51 files**. The FTLog trio alone was 96 of 122 errors: they are vanilla engine
+  globals (the game's own scripts call them undeclared), and 0.5.x silently bound a
+  redeclared native to the same function where 1.0 registers a second identical overload and
+  every call site becomes ambiguous. **Only structs lose `new`** - `inkWidgetsSet` reads like
+  a value bag and is `importonly class`, so it keeps it. The oracle for that call is the
+  game's own 2,111 `.script` files at `<game>\tools\redmod\scripts`; resolve it against the
+  GAME, not the repo, which is how one session briefly mislaid it.
+
+  **Do not accept the migration prompt.** It writes edits into the files it is handed, and
+  this script passes the game's own `red4ext\plugins\*\Scripts` folders, so clicking OK
+  rewrites other mods' installed scripts in place.
+
+  **What still fails is not ours.** The 19 remaining errors are 14 `DUP_FN_ANN` inside the
+  INSTALLED `Codeware\Scripts\Codeware.Global.reds` (methods that exist natively on 2.51)
+  plus 4 cascading `import Codeware.*` failures, because that file declares `module Codeware`.
+  The four imports are kept deliberately: deleting them would show zero errors while fixing
+  nothing, which is the manufacture-green trap.
+
+  **And it no longer eats the game's evidence.** scc always writes
+  `r6\logs\redscript_rCURRENT.log`, rotating the previous one out AND **pruning** the oldest
+  to stay inside a retention count - so every run of this check destroyed the record of the
+  game's last real compile, which is exactly the file the launcher's player-facing health
+  check reads. The four "older" logs beside it turned out to be rotations of earlier runs of
+  this script, not game launches. CheckScripts now snapshots that whole directory and
+  restores it; measured byte-identical across a run. Backing up CURRENT alone was not enough
+  and the hole was only visible by hashing the directory before and after.
+
 - **Tweak ids are mechanical now.** "DO NOT INVENT ITEM IDs" was a rule somebody had to
   remember; an id the game does not know fails SILENTLY. `tools/tweak-catalogue` checks every
   id our source hands the game against the committed catalogue AND against the records our own
@@ -2529,6 +2568,55 @@ a correction is a one-line change. Every numeric bound sits in an `UNCONFIRMED` 
 a comment saying so - they are enforced for arithmetic safety, NOT claimed to match the
 book. Wound thresholds, DV tables, armour SP and cyberware humanity costs are deliberately
 **absent**, not guessed.
+
+### THE INSTALL CAN NOW BE DIAGNOSED, AND VERIFY STOPPED SKIPPING A SUITE (2026-12-26)
+
+- **The launcher reads the install instead of trusting the manifest about it.** Five new
+  pure modules under `code/launcher-lite/`, each with a selftest that has a live half
+  pointing at the real install and skips rather than fails off a game machine:
+  `peversion` (38) reads `FileVersion`/`ProductVersion` straight out of a PE version
+  resource in plain JS - verified against the real DLLs, not only fixtures;
+  `frameworkversions` (62) compares installed-versus-required; `red4extlog` (55) parses the
+  loader log into never-attempted / **attempted-then-refused** / loaded, which are three
+  different failures that used to read as one; `scriptcompile` (81) reads the redscript log
+  the game already wrote and attributes each error to our files or somebody else's;
+  `rollback` (73) captures, hash-verifies and restores a known-good payload. **395 checks**
+  across the folder. The install health report now carries six evidence-bearing problems
+  where it carried one, each naming where it read the fact.
+- **"Needs 1.31.0, found 1.30.0" is not a false alarm.** It fires on this machine because
+  something REPLACED our RED4ext with a fork build, which is true and worth saying. RED4ext
+  1.30.0 itself initialises fine on 2.51 (`913949 game addresses loaded`), so the pin is the
+  thing out of step with reality, not the install.
+- **Rollback exists but a player cannot reach it.** The snapshot is taken after every
+  proven-good install and `prerelease:restore` prefers it over the stale `.dll.shipped` - but
+  that handler is dev-role gated, so a player gets the protection with no entry point. It is
+  also taken AFTER the post-install audit passes, deliberately: people press Update precisely
+  when the outgoing install is misbehaving, so a pre-wipe snapshot would preserve the broken
+  one. Consequence, stated in the UI rather than hidden - **the first update after this ships
+  has no fallback**, the second onward does. It lives at `%APPDATA%\Night City Online\
+  known-good`, outside the mod folder, because the failure it insures against is a wipe OF
+  that folder; it is already inside `launcherFootprint().dataDirs`, so the footprint rule
+  holds with no new entry.
+- **Verify was skipping the suite that guards the manifest.** Its selftest discovery globbed
+  `code\` only, for `*.selftest.mjs` only - so `tools\manifest\selftest.cjs`, the one suite
+  covering the file that reaches every player, had never run. It was found the way these
+  always are: it sat BROKEN (a duplicate `const`, so it would not even parse) and Verify went
+  green regardless. That is precisely the failure the note beside that glob was written
+  about, one directory across. Discovery now covers `tools\` and `.cjs`: **5 suites, was 3.**
+  The lesson is the glob's own - discover, never list - and it has now been learned twice.
+- **The manifest pins did NOT move to the 2.51 set, on purpose.** The reasoning is written
+  into `publish/manifest-source.json` itself so it cannot drift: the install digest is the
+  JOIN GATE, computed byte-identically in the launcher and the server over every required
+  component's id, version and archive hash. Changing any pinned version changes the digest,
+  so a pin bump is a flag day where server and every client move together or nobody joins;
+  two prerequisite sets would mean two valid digests, which is the gate gone. **RED4ext 1.32.0
+  also RAISED its minimum game version to 2.51**, so the 2.51 set does not add 2.51, it DROPS
+  everything earlier. The way out is that `ShipTestBuild.ps1` generates no manifest at all
+  (only `Ship.ps1` does), so 2.51 can be proven on a test build without this file changing by
+  a byte. The generator now also REFUSES a set whose declared dependency constraint outruns
+  the pinned version, so getting the upgrade order wrong stops a ship instead of a player's
+  game. Order when authorised: RED4ext first, then ArchiveXL / TweakXL / Codeware /
+  input_loader, which all declare RED4ext 1.32.0+; redscript last and never routinely.
 
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 

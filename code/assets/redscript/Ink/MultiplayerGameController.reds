@@ -613,7 +613,11 @@ public class MultiplayerGameController extends inkGameController {
                 GameInstance.GetDelaySystem(GetGameInstance()).DelayCallback(poll, 0.3, false);
             }
         } else {
-            this.GetWidget(n"hud") as inkCompoundWidget.RemoveChild(this.GetWidget(n"hud/chat"));
+            // PARENTHESES REQUIRED. Without them REDscript 1.0 parses this as
+            // `this.GetWidget(n"hud") as (inkCompoundWidget.RemoveChild(...))` and reports
+            // both a SYNTAX_ERR and `RemoveChild is not defined` - the cast binds looser
+            // than the member access, which 0.5.x let slide.
+            (this.GetWidget(n"hud") as inkCompoundWidget).RemoveChild(this.GetWidget(n"hud/chat"));
 
             this.m_player.UnregisterInputListener(this, n"UIConnectToServer");
             this.m_player.RegisterInputListener(this, n"UIConnectToServer");
@@ -1148,7 +1152,7 @@ public class MultiplayerGameController extends inkGameController {
                         // FTLog(s"[MultiplayerGameController] Job selected: \(jobType.id)");
                         // JobsServer.SelectJob(n"Delivery driver");
                         if (Equals(ToName(jobType.m_name), n"Taxi Rider")) {
-                            TaxiServer.CreateJob(new Vector4(-2565.0, -5263.0, 94.25, 1.0));
+                            TaxiServer.CreateJob(Vector4(-2565.0, -5263.0, 94.25, 1.0));
                         } else {
                             JobsServer.SelectJob(ToName(jobType.m_name));
                             this.m_activeJob = true;
@@ -1443,7 +1447,7 @@ public class MultiplayerGameController extends inkGameController {
             // the screen's bottom-left and it draws off the bottom edge. That exact mistake
             // put the character selector panel off the side of the screen.
             text.SetAnchorPoint(0.0, 1.0);
-            text.SetMargin(new inkMargin(60.0, 0.0, 0.0, 200.0));
+            text.SetMargin(inkMargin(60.0, 0.0, 0.0, 200.0));
             text.Reparent(root);
 
             this.m_voiceIndicator = text;
@@ -1451,7 +1455,7 @@ public class MultiplayerGameController extends inkGameController {
 
         // The same yellow the game uses for its own prompts, so it reads as the game
         // speaking rather than as a mod drawing on top of it.
-        this.m_voiceIndicator.SetTintColor(new HDRColor(2.0, 1.75, 0.25, 1.0));
+        this.m_voiceIndicator.SetTintColor(HDRColor(2.0, 1.75, 0.25, 1.0));
         this.m_voiceIndicator.SetText(s"[ TALKING ]  \(this.MpVoiceRangeName())");
         this.m_voiceIndicator.SetVisible(true);
     }
@@ -1518,7 +1522,7 @@ public class MultiplayerGameController extends inkGameController {
 
             // Sits just above the "you are talking" line rather than on top of it - both
             // can be visible at once, saying you and one other person are both on air.
-            text.SetMargin(new inkMargin(60.0, 0.0, 0.0, 225.0));
+            text.SetMargin(inkMargin(60.0, 0.0, 0.0, 225.0));
             text.Reparent(root);
 
             this.m_othersTalkingIndicator = text;
@@ -1539,7 +1543,7 @@ public class MultiplayerGameController extends inkGameController {
 
         // A cooler tint than the self-indicator's warm yellow - the two are readable apart
         // at a glance, which matters exactly when both are showing.
-        this.m_othersTalkingIndicator.SetTintColor(new HDRColor(0.4, 0.85, 1.0, 1.0));
+        this.m_othersTalkingIndicator.SetTintColor(HDRColor(0.4, 0.85, 1.0, 1.0));
         this.m_othersTalkingIndicator.SetText(s"[ ON AIR ]  \(line)");
         this.m_othersTalkingIndicator.SetVisible(true);
     }

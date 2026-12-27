@@ -67,7 +67,7 @@ public class ChatMessageController extends ListItemController {
         if ChatChannelIsTinted(this.m_data.m_channel) {
             this.m_messageLabel.SetTintColor(GetChatChannelColor(this.m_data.m_channel));
         } else {
-            this.m_messageLabel.SetTintColor(new HDRColor(1.0, 1.0, 1.0, 1.0));
+            this.m_messageLabel.SetTintColor(HDRColor(1.0, 1.0, 1.0, 1.0));
         }
     }
 

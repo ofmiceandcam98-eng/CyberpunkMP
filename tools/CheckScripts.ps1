@@ -31,7 +31,12 @@ param(
     # only the game's own scripts; another multiplayer mod in there took the compile from
     # ~60 files to 134 and blew the budget, which then reported as a bare FAIL with no
     # error in it - the timeout and a real compile error were indistinguishable.
-    [int]$TimeoutSeconds = 300
+    [int]$TimeoutSeconds = 300,
+
+    # How long scc may produce NO new output while burning no CPU before it is treated
+    # as blocked on a dialog. Generous on purpose: the cost of being wrong in this
+    # direction is waiting, and the cost of being wrong in the other is a false failure.
+    [int]$StallSeconds = 45
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,6 +96,37 @@ $pathsFile = Join-Path $scratch "paths.txt"
 $stdout = Join-Path $scratch "scc.out"
 $stderr = Join-Path $scratch "scc.err"
 
+# PRESERVE THE GAME'S OWN COMPILE LOG.
+#
+# scc always writes r6\logs\redscript_rCURRENT.log, rotating the previous one out to a
+# timestamped file - so every run of THIS check destroyed the record of the game's last
+# real compile. That record is not ours to spend. The launcher's player-facing health
+# check reads exactly that file to decide whether the player's scripts compiled, so a
+# dev inner loop here made it report OUR tooling run as though it were the game's - and
+# the four "older" logs sitting beside it turned out to be rotations of earlier runs of
+# this script, not game launches. Snapshot the directory; put it back once scc is done.
+$gameLogDir = Join-Path $GameDir "r6\logs"
+$curLog     = Join-Path $gameLogDir "redscript_rCURRENT.log"
+$logBefore  = @{}
+$curExisted = $false
+$curSaved   = $null
+if (Test-Path $gameLogDir) {
+    foreach ($f in Get-ChildItem $gameLogDir -Filter "redscript_r*.log" -ErrorAction SilentlyContinue) {
+        $logBefore[$f.Name] = $true
+    }
+    $curExisted = Test-Path $curLog
+    # Copy them ALL aside, not just CURRENT: scc does not merely rotate, it PRUNES - a run
+    # deletes the oldest log to stay inside its retention count. Backing up CURRENT alone
+    # left a hole, measured: rCURRENT came back byte-identical and the oldest file was gone.
+    $curSaved = Join-Path $scratch "gamelogs"
+    try {
+        New-Item -ItemType Directory -Force -Path $curSaved -ErrorAction Stop | Out-Null
+        foreach ($f in Get-ChildItem $gameLogDir -Filter "redscript_r*.log" -ErrorAction SilentlyContinue) {
+            Copy-Item $f.FullName (Join-Path $curSaved $f.Name) -Force -ErrorAction Stop
+        }
+    } catch { $curSaved = $null }
+}
+
 $proc = Start-Process -FilePath $scc -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
     -ArgumentList @(
@@ -107,7 +143,10 @@ $proc = Start-Process -FilePath $scc -PassThru -WindowStyle Hidden `
 # the dialog is on screen for every second we wait.
 $blocked = $false
 $timedOut = $false
-$foreignBlob = $false
+$stalled = $false
+$lastLen = -1
+$lastCpu = 0.0
+$lastGrew = Get-Date
 $started = Get-Date
 $deadline = $started.AddSeconds($TimeoutSeconds)
 
@@ -123,21 +162,50 @@ while ($true) {
         break
     }
 
-    # THE "REDscript migration" DIALOG, caught by the line scc prints just before it.
+    # THE "REDscript migration" DIALOG, caught by what a BLOCKED process looks like.
     #
     # A second modal dialog, distinct from the compilation-failed one above and far more
-    # confusing: when final.redscripts was produced by somebody else's toolchain, scc logs
-    # "The final.redscripts file is not ours", pops a window titled "REDscript migration",
-    # and BLOCKS on it forever. Measured 2026-12-26: 1 second of CPU across six minutes,
-    # no error written, no progress - so it is indistinguishable from a slow compile until
-    # the budget expires, and meanwhile a dialog nobody asked for sits on the screen.
+    # confusing: scc pops a window titled "REDscript migration" and BLOCKS on it forever.
+    # Measured 2026-12-26: 1 second of CPU across six minutes, no error written, no
+    # progress - indistinguishable from a slow compile until the budget expires, with a
+    # dialog nobody asked for sitting on the screen the whole time.
     #
-    # Caught here rather than waited out, because waiting is the worst of both: minutes
-    # gone, a modal window up, and a verdict of "crashed" that is simply wrong.
-    if ($seen -and $seen -match 'final\.redscripts file is not ours') {
-        $foreignBlob = $true
-        $blocked = $true
-        break
+    # THIS CHECK USED TO KEY ON THE LINE "The final.redscripts file is not ours" AND THAT
+    # WAS WRONG. That line is tagged [INFO] and scc carries straight on past it - the very
+    # next line is "Compiling N files:" followed by the whole list. redscript prints it
+    # whenever it backs up a cache it did not itself write, which is EVERY clean install.
+    # So the gate fired on the first poll of every run and named a cause ("another
+    # toolchain owns the cache, verify through Steam") that was not the problem. A gate
+    # that fails a healthy build is worse than no gate: it teaches people to reach for
+    # -SkipVerify, which is the one habit that must never form.
+    #
+    # What actually separates the two: a compile BURNS CPU and a modal dialog does not.
+    # So the trigger is output that has stopped growing while the process accrues
+    # essentially no processor time - which is what being blocked on input looks like,
+    # whatever the dialog turns out to be asking.
+    if (-not $proc.HasExited) {
+        $len = if ($seen) { $seen.Length } else { 0 }
+
+        if ($len -ne $lastLen) {
+            $lastLen = $len
+            $lastGrew = Get-Date
+            try { $lastCpu = $proc.TotalProcessorTime.TotalSeconds } catch { }
+        }
+        elseif (((Get-Date) - $lastGrew).TotalSeconds -ge $StallSeconds) {
+            $cpuNow = $lastCpu
+            try { $cpuNow = $proc.TotalProcessorTime.TotalSeconds } catch { }
+
+            if (($cpuNow - $lastCpu) -lt 0.5) {
+                $stalled = $true
+                $blocked = $true
+                break
+            }
+
+            # Working, just quietly. Re-arm, so a genuinely long compile is never killed
+            # merely for being slow.
+            $lastGrew = Get-Date
+            $lastCpu = $cpuNow
+        }
     }
 
     Start-Sleep -Milliseconds 250
@@ -146,6 +214,25 @@ while ($true) {
 if ($blocked) {
     try { $proc | Stop-Process -Force } catch {}
     Start-Sleep -Milliseconds 250
+}
+
+# Put the game's log directory back exactly as found (see the snapshot above). Every step
+# is guarded on purpose: a locked or read-only game folder must never turn a script check
+# into a failure, so the worst case here is a log we could not restore, never a false FAIL.
+if (Test-Path $gameLogDir) {
+    foreach ($f in Get-ChildItem $gameLogDir -Filter "redscript_r*.log" -ErrorAction SilentlyContinue) {
+        if (-not $logBefore.ContainsKey($f.Name)) {
+            try { Remove-Item $f.FullName -Force -ErrorAction Stop } catch {}
+        }
+    }
+    if ($curSaved -and (Test-Path $curSaved)) {
+        foreach ($s in Get-ChildItem $curSaved -Filter "redscript_r*.log" -ErrorAction SilentlyContinue) {
+            try { Copy-Item $s.FullName (Join-Path $gameLogDir $s.Name) -Force -ErrorAction Stop } catch {}
+        }
+    }
+    if (-not $curExisted -and (Test-Path $curLog)) {
+        try { Remove-Item $curLog -Force -ErrorAction Stop } catch {}
+    }
 }
 
 $out = @()
@@ -173,20 +260,20 @@ if ($failed) {
     # is the exact what/where/fix violation this project has a rule about - and it was the
     # one check where a bare verdict costs the most, because the next step is to open a
     # file and there was no file named.
-    if ($foreignBlob) {
-        Write-Host "FAIL  another mod's toolchain owns r6\cache\final.redscripts - scc stopped to ask about it" -ForegroundColor Red
-        Write-Host "      what   OUR SCRIPTS ARE NOT KNOWN TO BE BROKEN. scc never compiled them: it found a" -ForegroundColor DarkYellow
-        Write-Host "             script cache it did not produce, opened a modal 'REDscript migration' window," -ForegroundColor DarkYellow
-        Write-Host "             and blocked on it. Killed after ${elapsed}s rather than left on screen." -ForegroundColor DarkYellow
-        Write-Host "      where  $(Join-Path $GameDir 'r6\cache\final.redscripts')" -ForegroundColor DarkYellow
-        Write-Host "             scc said: 'The final.redscripts file is not ours'. Full log: $stdout" -ForegroundColor DarkYellow
-        Write-Host "      fix    the cache belongs to whatever last compiled scripts in this install - with" -ForegroundColor DarkYellow
-        Write-Host "             another multiplayer mod present that is usually its loader. Verify the game" -ForegroundColor DarkYellow
-        Write-Host "             files through Steam to restore the vanilla cache, or point this at a clean" -ForegroundColor DarkYellow
-        Write-Host "             install with -GameDir. Do NOT just delete final.redscripts.bk - that is the" -ForegroundColor DarkYellow
-        Write-Host "             backup scc made of the original." -ForegroundColor DarkYellow
-        exit 1
-    }
+if ($stalled) {
+    Write-Host "FAIL  scc stopped making progress - it is almost certainly waiting on a dialog" -ForegroundColor Red
+    Write-Host "      WHAT:  scc printed its file list and then produced no output and used no" -ForegroundColor DarkYellow
+    Write-Host "             CPU for $StallSeconds seconds. A compile burns CPU; a modal window does not." -ForegroundColor DarkYellow
+    Write-Host "             The likely window is 'REDscript migration', which REDscript 1.0 raises" -ForegroundColor DarkYellow
+    Write-Host "             when it finds auto-fixable source it wants permission to rewrite." -ForegroundColor DarkYellow
+    Write-Host "      WHERE: $stdout  -  read the end of it to see how far it got" -ForegroundColor DarkYellow
+    Write-Host "      FIX:   do NOT click OK on that dialog. Its migration writes edits straight" -ForegroundColor DarkYellow
+    Write-Host "             into the files it was given, and this script passes the game's own" -ForegroundColor DarkYellow
+    Write-Host "             red4ext\plugins\*\Scripts folders - so accepting it rewrites other" -ForegroundColor DarkYellow
+    Write-Host "             mods' installed scripts in place. Migrate our own sources in the repo" -ForegroundColor DarkYellow
+    Write-Host "             instead. Under REDscript 1.0 structs are built WITHOUT 'new'." -ForegroundColor DarkYellow
+    Write-Host "             Do NOT delete final.redscripts.bk - it is the only vanilla copy." -ForegroundColor DarkYellow
+}
 
     if ($timedOut) {
         Write-Host "FAIL  scc did not finish within ${TimeoutSeconds}s and was killed" -ForegroundColor Red
@@ -226,7 +313,13 @@ if ($failed) {
         exit 1
     }
 
-    # Neither a timeout nor an error, so scc exited without ever saying it finished.
+    # The stall branch above already said what happened and why, and we killed the process
+    # ourselves - so of course it never reported completion. Printing a second, vaguer
+    # failure under the first one invites the reader to chase the wrong cause, which is the
+    # exact thing the what/where/fix rule exists to prevent. One failure, one cause.
+    if ($stalled) { exit 1 }
+
+    # Neither a timeout, an error, nor a stall - so scc exited without ever saying it finished.
     Write-Host "FAIL  scc exited after ${elapsed}s without reporting 'Compilation complete'" -ForegroundColor Red
     Write-Host "      what   no verdict either way, and no error to read - scc stopped early, which usually" -ForegroundColor DarkYellow
     Write-Host "             means a bad path, an unreadable cache, or that it crashed" -ForegroundColor DarkYellow

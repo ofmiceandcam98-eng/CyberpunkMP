@@ -31,7 +31,7 @@ public class AnimationHackCallback extends DelayCallback {
     public func Call() -> Void {
         if IsDefined(this.entity.animEntity) {
             let workspotSystem: ref<WorkspotGameSystem> = GameInstance.GetWorkspotSystem(GetGameInstance());
-            // let direction = new Vector4(0.00, 0.00, 0.00, 1.00);
+            // let direction = Vector4(0.00, 0.00, 0.00, 1.00);
             // let direction = this.entity.GetWorldPosition();
             // direction.X = -1.0 * direction.X;
             // direction.Y = -1.0 * direction.Y;
@@ -150,13 +150,13 @@ public native class AppearanceSystem extends IScriptable {
         npcSpec.templatePath = r"mods\\cyberpunkmp\\workspot_anim.ent";
         npcSpec.alwaysSpawned = true;
         npcSpec.position = entity.GetWorldPosition();
-        // npcSpec.position = new Vector4(0.0, 0.0, 0.0, 0.0);
+        // npcSpec.position = Vector4(0.0, 0.0, 0.0, 0.0);
 
         let workspotSystem: ref<WorkspotGameSystem> = GameInstance.GetWorkspotSystem(GetGameInstance());
         
         if IsDefined(entity.animEntity) {
             GameInstance.GetDelaySystem(GetGameInstance()).CancelCallback(entity.animCallbackId);
-            // let direction = new Vector4(0.00, 0.00, 0.00, 1.00);
+            // let direction = Vector4(0.00, 0.00, 0.00, 1.00);
             // let direction = entity.GetWorldPosition();
             // direction.X = -1.0 * direction.X;
             // direction.Y = -1.0 * direction.Y;
@@ -174,7 +174,7 @@ public native class AppearanceSystem extends IScriptable {
         let angles = Quaternion.ToEulerAngles(orientation);
         // angles.Yaw += 180.0;
         npcSpec.orientation = EulerAngles.ToQuat(angles);
-        // npcSpec.orientation = EulerAngles.ToQuat(new EulerAngles(0.0, angles.Yaw, 0.0));
+        // npcSpec.orientation = EulerAngles.ToQuat(EulerAngles(0.0, angles.Yaw, 0.0));
         npcSpec.persistState = false;
         npcSpec.persistSpawn = false;
         npcSpec.tags = [n"CyberpunkMP.Puppet.Animation"];

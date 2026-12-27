@@ -44,13 +44,13 @@ public class ChatMessageData extends IScriptable {
 // the common case makes the rare ones stop standing out.
 public func GetChatChannelColor(channel: Uint32) -> HDRColor {
     switch channel {
-        case 1u: return new HDRColor(2.0, 0.30, 0.30, 1.0);   // yell - red
-        case 2u: return new HDRColor(1.65, 0.55, 1.90, 1.0);  // whisper - pink-purple
-        case 3u: return new HDRColor(2.0, 1.75, 0.25, 1.0);   // advert - yellow
+        case 1u: return HDRColor(2.0, 0.30, 0.30, 1.0);   // yell - red
+        case 2u: return HDRColor(1.65, 0.55, 1.90, 1.0);  // whisper - pink-purple
+        case 3u: return HDRColor(2.0, 1.75, 0.25, 1.0);   // advert - yellow
     }
 
     // Local and SERVER notices keep the widget's own styling.
-    return new HDRColor(1.0, 1.0, 1.0, 1.0);
+    return HDRColor(1.0, 1.0, 1.0, 1.0);
 }
 
 public func ChatChannelIsTinted(channel: Uint32) -> Bool {

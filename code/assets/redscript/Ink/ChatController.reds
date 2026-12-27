@@ -290,10 +290,10 @@ public class ChatController extends inkHUDGameController {
 
             // Sits above the box rather than inside it - a negative top margin lifts it
             // clear of the input, which already fills its own row.
-            label.SetMargin(new inkMargin(12.0, -34.0, 0.0, 0.0));
+            label.SetMargin(inkMargin(12.0, -34.0, 0.0, 0.0));
 
             // The same yellow the game uses for prompts, so it reads as the game asking.
-            label.SetTintColor(new HDRColor(2.0, 1.75, 0.25, 1.0));
+            label.SetTintColor(HDRColor(2.0, 1.75, 0.25, 1.0));
 
             label.Reparent(parent);
 
@@ -469,8 +469,8 @@ public class ChatController extends inkHUDGameController {
             // pivoted (Fill) canvas throws the composition off-screen when scaled - the
             // exact selector bug (CharacterSelect.MpCsOpen).
             canvas.SetAnchor(inkEAnchor.TopLeft);
-            canvas.SetAnchorPoint(new Vector2(0.0, 0.0));
-            canvas.SetMargin(new inkMargin(0.0, 0.0, 0.0, 0.0));
+            canvas.SetAnchorPoint(Vector2(0.0, 0.0));
+            canvas.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
             // NOT interactive: a full-screen interactive canvas swallows input and soft-locks
             // the game (selector test.27). The shell takes no input; buttons get their own hit
             // rects when input is wired with the data.
@@ -524,11 +524,11 @@ public class ChatController extends inkHUDGameController {
             scale = (rootSize.X / 1920.0) * this.m_trZoom;
             // Land the composition's authored top-left at a FRACTION of the measured root, so the
             // overlay sits to the RIGHT of the chat box (which owns the bottom-left) on any display.
-            this.m_trRoot.SetMargin(new inkMargin(
+            this.m_trRoot.SetMargin(inkMargin(
                 rootSize.X * this.m_trFracX - MpTrPanelX() * scale,
                 rootSize.Y * this.m_trFracY - MpTrPanelY() * scale, 0.0, 0.0));
         }
-        this.m_trRoot.SetScale(new Vector2(scale, scale));
+        this.m_trRoot.SetScale(Vector2(scale, scale));
 
         MpTrBuild(this.m_trRoot, this.m_trGap, this.m_trSel, this.m_trEddies);
         if this.m_trHelp {

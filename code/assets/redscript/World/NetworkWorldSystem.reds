@@ -881,7 +881,7 @@ public native class NetworkWorldSystem extends IGameSystem {
         // Built field by field. redscript warns that passing arguments to a native
         // struct's constructor is undefined behaviour when it has no script definition,
         // and this one positions players - not somewhere to leave a shrug.
-        let angles = new EulerAngles();
+        let angles = EulerAngles();
         angles.Roll = 0.0;
         angles.Pitch = 0.0;
         angles.Yaw = yaw * 57.2957795;
