@@ -154,6 +154,39 @@ GameServer::GameServer()
             })
             .detach();
     }
+
+    /*
+     * WITH DISCORD OFF, NOTHING ANY PLAYER DOES IS EVER SAVED. Said once, loudly, at start.
+     *
+     * Discord.Enabled defaults to FALSE (Config.h), and the shipped example config turns it
+     * on - so a server standing up from the defaults rather than from the template lands in
+     * this state. AdmitPlayer is then called with an EMPTY Discord id, and every durable
+     * path keys on that id and returns at its empty-id guard: PlayerStore::Remember,
+     * PlayerStore::SaveCharacter, Find, FindMutable, the login roster. The result is that
+     * every connection is a stranger, every session starts with no character, and the player
+     * is asked to make a new one every single time.
+     *
+     * None of that is broken - it is the documented consequence of having no durable account
+     * to hang a character on (see AdmitPlayer). What was wrong is that it was SILENT from the
+     * operator's side: the only trace was one info line per connection saying "Discord
+     * verification disabled", which does not say that persistence is off. The person reading
+     * the log is looking for a bug in character saving, and the answer is a config field.
+     *
+     * The player is already told at the moment it bites (ChatSystem::HandleSaveCharacterRequest
+     * refuses the save and says why). This is the other half: the operator hears it before
+     * anybody joins, which is the only point at which it is cheap to fix.
+     *
+     * CHARACTER-LIFECYCLE.md section 6: "Make a silent limit loud."
+     */
+    if (!m_config.Discord.Enabled)
+    {
+        spdlog::warn("Discord verification is OFF, so THIS SERVER CANNOT SAVE CHARACTERS. "
+                     "Identity is keyed on a verified Discord id and there is none, so every "
+                     "connection is a new stranger: positions, characters, money and inventory "
+                     "are all discarded and every player is asked to create a character again "
+                     "on every join. Set Discord.Enabled true in config/server.json to persist "
+                     "anything (see config/server.example.json).");
+    }
 }
 
 GameServer::~GameServer()
