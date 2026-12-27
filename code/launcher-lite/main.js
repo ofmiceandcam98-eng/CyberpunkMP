@@ -38,7 +38,23 @@ import axios from 'axios'
 // deliberately Electron-free so they are testable standalone (manifest.selftest.mjs).
 // This file wires them to the network, the disk and the UI; the rules live there.
 import * as ManifestKit from './manifest.js'
-import { describeInstallConflicts } from './installhealth.js'
+import { describeInstallConflicts, installConflicts } from './installhealth.js'
+
+// The rest of "the files are all there, so why is the mod not running" - each pure and
+// Electron-free for the same reason ManifestKit is, each with a selftest beside it.
+//
+//   frameworkversions  what version each framework ACTUALLY is, read from its binary,
+//                      against what the manifest requires; and the game's own version
+//   red4extlog         what the loader DID with each plugin last run - skipped, refused
+//                      or loaded - which is the only place "refused" is visible
+//   scriptcompile      whether the scripts compiled, read from the log the game already
+//                      wrote; and CheckScripts.ps1's verdict, surfaced not re-derived
+//   rollback           a known-good payload kept outside the mod folder, so a failed
+//                      update is recoverable without the network
+import { describeFrameworkVersions, describeGameVersion } from './frameworkversions.js'
+import { describePluginLoading, corroborateIgnoredPlugins, pluginLoadStatus } from './red4extlog.js'
+import { describeScriptCompile, readRedscriptVersion } from './scriptcompile.js'
+import * as Rollback from './rollback.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -599,6 +615,14 @@ function launcherFootprint () {
 
   return {
     // Settings, sign-in tokens, the Nexus key, window caches - one per historical name.
+    //
+    // ALSO the known-good payload snapshot (rollback.js, <dataDir>\known-good), which is
+    // the largest thing the launcher writes outside the game folder - a whole copy of the
+    // mod payload, hundreds of files. It needs no entry of its own because these dirs are
+    // removed whole, and it is deliberately HERE rather than in the game folder: the
+    // failure it insures against is extractPayloadClean wiping the payload directories, so
+    // a copy kept inside one of them would be destroyed by the event it exists for. Moving
+    // it anywhere outside this list would break the footprint rule silently.
     dataDirs: names.map((n) => path.join(roaming, n)),
     // electron-updater's download cache, same name variants.
     updaterDirs: names.map((n) => path.join(local, `${n}-updater`)),
@@ -1798,7 +1822,50 @@ async function verifyInstall () {
     // loader has been told to skip it" is a different problem from "not installed", and
     // it is the one that produces a healthy-looking launcher over a modless game.
     problems.push(...describeInstallConflicts(gameDir))
+
+    // ...and "not ignored" is not the same as loaded either.
+    //
+    // Everything from here down answers a question the presence checks above cannot, and
+    // every one of them was silent on an install where the mod was complete, current,
+    // intact and absent from the running game. The order is the order a reader needs
+    // them in: what version things are, whether the loader took them, whether the
+    // scripts then compiled.
+    //
+    // The REQUIREMENT comes from the cached manifest and is read synchronously -
+    // loadCachedManifest, not usableManifest. Verify must not block on the network, and a
+    // manifest that cannot be fetched is a reason to say "no check ran" (which
+    // describeGameVersion does) rather than a reason to make Verify hang.
+    const manifestForChecks = loadCachedManifest()
+    const { ignoredPlugins } = installConflicts(gameDir)
+    const loadStatus = pluginLoadStatus(gameDir)
+
+    // The loader log's own reading of the game version, which is what actually ran. When
+    // it disagrees with the exe on disk, the game has been patched since - and that is
+    // the single likeliest explanation for everything else on this list.
+    problems.push(...describeGameVersion(gameDir, manifestForChecks,
+      loadStatus.log?.gameProductVersion || null))
+
+    // redscript is passed in because it is the one framework whose version cannot be
+    // read from its binary at all: scc.exe carries no version resource, so its own log
+    // is the only source.
+    problems.push(...describeFrameworkVersions(gameDir, manifestForChecks, {
+      redscript: readRedscriptVersion(gameDir)
+    }))
+
+    problems.push(...describePluginLoading(gameDir, ignoredPlugins))
+    problems.push(...describeScriptCompile(gameDir, modDir))
+
+    // Not a problem line - the proof for one. describeInstallConflicts has already said
+    // the loader was told to skip us; this is the loader agreeing, in the trail where
+    // whoever picks this up next can read it.
+    const corroboration = corroborateIgnoredPlugins(gameDir, ignoredPlugins)
+    if (corroboration) launcherLog(`[verify] ${corroboration}`)
   }
+
+  // Can this install be put back if the next update fails?
+  problems.push(...Rollback.describeRollback(
+    Rollback.snapshotRoot(app.getPath('userData')), modDir,
+    { installedVersion: loadSettings().installedVersion || null }))
 
   // Now the version question, separately from the integrity one.
   const update = await checkForUpdates()
@@ -2047,6 +2114,23 @@ async function installEverything (onProgress = () => {}) {
       // fresh investigation into a one-line answer.
       launcherLog(`[install] could not record the version marker at ${modTarget}\\.nco-version - ${err.message} - fresh install will read as hand-built until it is re-stamped`)
     }
+  }
+
+  // Same insurance as applyUpdate, same reasoning, same refusal to fail the install over
+  // it: a fresh install that has just been verified against the manifest is a proven-good
+  // payload, and it is the earliest moment one exists on a new machine.
+  try {
+    const snapshot = Rollback.captureSnapshot(
+      modTarget, Rollback.snapshotRoot(app.getPath('userData')),
+      { version: info.version, reason: 'fresh install, verified against the manifest' })
+
+    launcherLog(snapshot.ok
+      ? `known-good snapshot kept after fresh install: ${snapshot.count} file(s), version ${info.version}`
+      : `known-good snapshot NOT kept after fresh install - ${snapshot.error} - ` +
+        'a failed future update will have no local payload to restore from')
+  } catch (err) {
+    launcherLog(`known-good snapshot threw after fresh install - ${err.message} - ` +
+                'the install itself is fine; there is no local fallback')
   }
 
   onProgress('Done')
@@ -2417,6 +2501,38 @@ async function applyUpdate () {
   }
 
   saveSettings({ installedStamp: info.remoteStamp, installedVersion: info.version })
+
+  // KEEP THIS ONE, so the NEXT update has somewhere to fall back to.
+  //
+  // Taken here and not before the wipe, deliberately. extractPayloadClean runs before
+  // anything above, so a snapshot taken earlier would preserve the OUTGOING install -
+  // and people press Update precisely when the outgoing install is misbehaving, which
+  // makes "the copy we kept" the broken one. Here the audit has just passed file by
+  // file, so this is the only moment in the whole path where the payload on disk is
+  // PROVEN to be what the release says it should be.
+  //
+  // Consequence worth knowing: the first update after this ships has no fallback, and
+  // describeRollback says so in as many words rather than implying one exists.
+  //
+  // A failure here must not fail the update. The update succeeded; the insurance did
+  // not. Logged loudly - a missing snapshot is invisible until the day it is needed,
+  // which is the worst possible day to discover it was never taken.
+  try {
+    const snapshot = Rollback.captureSnapshot(
+      modDir, Rollback.snapshotRoot(app.getPath('userData')),
+      { version: info.version, reason: `audited update to ${info.version}` })
+
+    if (snapshot.ok) {
+      launcherLog(`known-good snapshot kept: ${snapshot.count} file(s), ` +
+                  `${(snapshot.bytes / (1024 * 1024)).toFixed(1)} MB, version ${info.version}`)
+    } else {
+      launcherLog(`known-good snapshot NOT kept after updating to ${info.version} - ${snapshot.error} - ` +
+                  'a failed future update will have no local payload to restore from')
+    }
+  } catch (err) {
+    launcherLog(`known-good snapshot threw after updating to ${info.version} - ${err.message} - ` +
+                'the update itself is fine; there is no local fallback')
+  }
 
   // A normal update supersedes any test build - the payload just extracted IS the real
   // release, byte for byte. Without this, installing a test build once left the
@@ -6467,8 +6583,47 @@ ipcMain.handle('prerelease:restore', async () => {
       }
     } catch { /* offline or API down - fall back to the local backup */ }
 
+    // OFFLINE FALLBACK, BEST FIRST.
+    //
+    // The known-good snapshot goes ahead of CyberpunkMP.dll.shipped because it is a
+    // strictly better object in the one way that decides whether the game starts: it is
+    // the WHOLE payload, DLL and scripts together, taken from an install that had just
+    // passed its file-by-file audit, with every hash re-checked before it is restored.
+    //
+    // .shipped is one file, first-write-wins, possibly months old. The comment above
+    // already explains why that is dangerous - scripts declare natives the DLL must
+    // define, and an old DLL under newer scripts makes RED4ext refuse to start the game
+    // outright. The snapshot cannot produce that mismatch, because both halves came out
+    // of the same audited install. So it is tried first, and .shipped remains the last
+    // resort it always was rather than the only one.
+    const snapshotDir = Rollback.snapshotRoot(app.getPath('userData'))
+    const snapshotState = Rollback.verifySnapshot(snapshotDir)
+
+    if (snapshotState.ok) {
+      const put = Rollback.restoreSnapshot(snapshotDir, modDir)
+
+      if (put.ok) {
+        if (existsSync(backupPath)) { try { unlinkSync(backupPath) } catch { /* leave it */ } }
+        saveSettings({ testBuildTag: undefined, installedVersion: put.version || undefined })
+        launcherLog(`restore: used the known-good snapshot (${put.restored.length} file(s), ` +
+                    `version ${put.version || 'unrecorded'}, taken ${put.takenAt})`)
+        return { ok: true, source: `known-good snapshot of ${put.version || 'an unrecorded version'} (offline)` }
+      }
+
+      // It failed PARTWAY, which is worse than not having tried: the member folders were
+      // cleared before the copy. Say so instead of quietly dropping to the DLL-only
+      // fallback, which would leave a release DLL over a half-restored script tree.
+      launcherLog(`restore: the known-good snapshot failed - ${put.error}`)
+      return { ok: false, error: put.error }
+    }
+
+    if (snapshotState.record) {
+      launcherLog(`restore: the known-good snapshot is not intact (${snapshotState.missing.length} missing, ` +
+                  `${snapshotState.corrupt.length} changed) - falling back to the shipped DLL`)
+    }
+
     if (!existsSync(backupPath))
-      return { ok: false, error: 'Could not fetch the shipped mod and no local backup exists - use Reinstall mod files.' }
+      return { ok: false, error: 'Could not fetch the shipped mod, and there is no intact local copy to restore - use Reinstall mod files.' }
 
     copyFileSync(backupPath, dllPath)
     unlinkSync(backupPath)

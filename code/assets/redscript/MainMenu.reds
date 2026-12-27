@@ -321,7 +321,7 @@ public func MpBuildPanel() -> Void {
     panel.SetAnchorPoint(1.0, 0.0);
     // 120 put this on top of the expansion logo - the panel's first line rendered straight
     // through "PHANTOM LIBERTY". 260 clears it on 1080p and above.
-    panel.SetMargin(new inkMargin(0.0, 260.0, 90.0, 0.0));
+    panel.SetMargin(inkMargin(0.0, 260.0, 90.0, 0.0));
     panel.SetFitToContent(true);
     panel.SetHAlign(inkEHorizontalAlign.Right);
     panel.Reparent(root);
@@ -336,7 +336,7 @@ public func MpBuildPanel() -> Void {
     detail.SetHAlign(inkEHorizontalAlign.Right);
 
     // The same yellow the game uses for prompts, so it reads as the game speaking.
-    detail.SetTintColor(new HDRColor(2.0, 1.75, 0.25, 1.0));
+    detail.SetTintColor(HDRColor(2.0, 1.75, 0.25, 1.0));
     detail.Reparent(panel);
 
     this.m_mpPanel = panel;

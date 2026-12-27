@@ -37,7 +37,7 @@ public class EmoteSelectorItem extends ListItemController {
         margin.top = -CosF(Deg2Rad(angle)) * offset;
         widget.SetMargin(margin);
         this.m_container.SetRotation(angle);
-        this.m_container.SetScale(new Vector2(1.25, 1.25));
+        this.m_container.SetScale(Vector2(1.25, 1.25));
     }
 
     protected cb func OnUninitialize() -> Bool {

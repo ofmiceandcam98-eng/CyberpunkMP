@@ -252,6 +252,88 @@ for (const comp of components) {
   }
 }
 
+// IS EVERY DECLARED DEPENDENCY CONSTRAINT ACTUALLY SATISFIED BY WHAT WE PIN?
+//
+// The constraints in the source ("red4ext >=1.31.0") were, until this gate, prose: the
+// generator type-checked them as strings and the launcher never parses them at all
+// (manifest.js compares only client.minLauncher). So a framework bump that outran its own
+// prerequisite was undetectable until a player's game failed to load a plugin.
+//
+// That is not hypothetical - it is the exact shape of the 2.51 upgrade. ArchiveXL 1.29.x,
+// TweakXL 1.13.x, Codeware 1.22.0+ and Input Loader 0.2.7 every one of them declare
+// "RED4ext 1.32.0+" in their own README, and RED4ext 1.32.0 is also the release that RAISED
+// its minimum game version to 2.51. Bumping any one of those four while leaving red4ext
+// pinned at 1.31.0 produces a prerequisite set whose own authors say it cannot work, and
+// the manifest would have shipped it without a word.
+//
+// So: resolve each constraint against the version this manifest actually pins for the
+// named component, and refuse the ship when it is not met. The holder is irrelevant - what
+// matters is that the pinned graph is internally consistent before it is signed.
+//
+// Skipped deliberately:
+//   - a target with no pinned version. That is the payload (stamped from --release further
+//     down) and any nexus component still awaiting its curation pass (doc 3.3). Neither is
+//     a constraint violation, and blocking on one would make the first manifest of a newly
+//     catalogued mod impossible to generate.
+//   - a constraint whose operator this does not understand. Reported in the unresolved list
+//     below rather than refused, for the same reason every other unjudgeable thing is: an
+//     unparsed range is not proof of a conflict, and refusing on a guess teaches people to
+//     route around the gate. Everything the source uses today is ">=".
+function parseConstraint (raw) {
+  const match = /^\s*(>=|<=|==|=|>|<)?\s*v?(\d+(?:\.\d+)*)\s*$/.exec(String(raw))
+  if (!match) return null
+  return { op: match[1] || '==', version: match[2] }
+}
+
+// Numeric-dotted compare, zero-padded to equal length. Same shape as the launcher's
+// version triple, and deliberately nothing fancier: every version in this file is
+// dotted numerals, and a semver library would be a dependency this script refuses to have.
+function compareVersions (a, b) {
+  const pa = a.split('.').map(Number)
+  const pb = b.split('.').map(Number)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0
+    const y = pb[i] || 0
+    if (x !== y) return x < y ? -1 : 1
+  }
+  return 0
+}
+
+function constraintSatisfied (have, { op, version }) {
+  const c = compareVersions(have, version)
+  switch (op) {
+    case '>=': return c >= 0
+    case '>': return c > 0
+    case '<=': return c <= 0
+    case '<': return c < 0
+    default: return c === 0
+  }
+}
+
+const unsatisfiedConstraints = []
+for (const comp of components) {
+  if (!comp || typeof comp.id !== 'string' || !Array.isArray(comp.dependencies)) continue
+  for (const dep of comp.dependencies) {
+    if (!dep || typeof dep.id !== 'string' || dep.version === undefined) continue
+    const target = components.find(c => c && c.id === dep.id)
+    if (!target) continue // already a problem above; do not report it twice
+    if (typeof target.version !== 'string' || target.version === '') continue // see "skipped deliberately"
+
+    const constraint = parseConstraint(dep.version)
+    if (!constraint) {
+      unsatisfiedConstraints.push(`component ${comp.id}: dependency "${dep.id}" carries version range "${dep.version}", which this generator cannot parse - it understands >=, >, <=, <, = and a bare version`)
+      continue
+    }
+
+    if (!constraintSatisfied(target.version, constraint)) {
+      problem(`component ${comp.id} requires ${dep.id} ${dep.version}, but this manifest pins ${dep.id} ${target.version}. ` +
+              `The prerequisite set contradicts itself: either bump ${dep.id} (and its zip in fullinstall-base/prerequisites, which the generator hashes), ` +
+              `or hold ${comp.id} at a version whose requirement ${dep.id} ${target.version} meets. ` +
+              'Nothing downstream re-checks this - the launcher does not parse dependency ranges - so a manifest that ships inconsistent here ships a broken install.')
+    }
+  }
+}
+
 // WOULD SATISFYING A REQUIREMENT INSTALL SOMETHING WE CALL INCOMPATIBLE?
 //
 // The compatibility entries compare components that are PRESENT, so CET-vs-payload is
@@ -387,6 +469,14 @@ if (unresolvedRequirements.length > 0) {
   console.log(`  WARNING: ${unresolvedRequirements.length} requirement(s) could not be resolved to a known component or compatibility entry:`)
   for (const note of unresolvedRequirements) console.log(`           ${note}`)
   console.log('           Catalogue them in manifest-source.json (or the compatibility entries) so the next ship can judge them.')
+}
+
+// Same posture, different question: these are version ranges whose OPERATOR could not be
+// read, so the constraint gate above could not judge them either way. Loud, never silent.
+if (unsatisfiedConstraints.length > 0) {
+  console.log(`  WARNING: ${unsatisfiedConstraints.length} dependency version range(s) could not be parsed, so nothing checked them:`)
+  for (const note of unsatisfiedConstraints) console.log(`           ${note}`)
+  console.log('           Rewrite them in a shape the gate reads (>=, >, <=, <, = or a bare version) or the pin is on trust alone.')
 }
 
 if (problems.length > 0) {

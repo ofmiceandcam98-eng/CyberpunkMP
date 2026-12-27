@@ -114,8 +114,8 @@ public class ServerListController extends inkLogicController {
     if !IsDefined(this.m_scrollController) {
         FTLog(s"[ServerListController] COULD NOT FIND SCROLL CONTROLLER");
     }
-    // this.m_leftMargin = new inkMargin(35.00, 10.00, 0.00, 0.00);
-    // this.m_rightMargin = new inkMargin(1400.00, 10.00, 0.00, 0.00);
+    // this.m_leftMargin = inkMargin(35.00, 10.00, 0.00, 0.00);
+    // this.m_rightMargin = inkMargin(1400.00, 10.00, 0.00, 0.00);
     // this.m_pulseAnim = new PulseAnimation();
     // this.m_pulseAnim.Configure(inkWidgetRef.Get(this.m_callsQuestFlag), 1.00, 0.20, 0.60);
     let server = new ServerData();

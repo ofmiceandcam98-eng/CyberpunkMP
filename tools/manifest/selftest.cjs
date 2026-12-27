@@ -195,6 +195,82 @@ try {
   check('generator: refuses a dependency naming no component',
     gg.status !== 0 && gg.stderr.includes('ghost'), gg.stderr)
 
+  // --- refusal: a declared constraint outrunning the pinned version -----------
+  //
+  // This is the 2.51 upgrade's exact trap, planted on purpose. Input Loader 0.2.7,
+  // Codeware 1.22.0+, ArchiveXL 1.29.x and TweakXL 1.13.x every one of them declare
+  // "RED4ext 1.32.0+" in their own README, and RED4ext 1.32.0 is also the release that
+  // raised its minimum GAME version to 2.51. Bump any of the four without bumping RED4ext
+  // and the manifest promises a set whose own authors say cannot work. Nothing downstream
+  // catches it - the launcher never parses dependency ranges - so the generator must.
+  const outranSource = path.join(pub, 'outran-source.json')
+  fs.writeFileSync(outranSource, JSON.stringify({
+    game: { id: 'cyberpunk2077', supportedVersion: '2.31', enforce: 'warn' },
+    components: [
+      component({ id: 'cyberpunk_multiplayer', name: 'CyberpunkMP', class: 'payload', version: undefined, required: true, networkImpact: 'critical', nexus: undefined, dependencies: [{ id: 'red4ext' }] }),
+      component({ id: 'red4ext', name: 'RED4ext', class: 'bundled', version: '1.31.0', required: true, networkImpact: 'critical', nexus: undefined, archive: { name: 'FakeFramework-1.0.0.zip' } }),
+      component({
+        id: 'input_loader',
+        name: 'Input Loader',
+        class: 'bundled',
+        version: '0.2.7',
+        required: true,
+        networkImpact: 'critical',
+        nexus: undefined,
+        archive: { name: 'FakeFramework-1.0.0.zip' },
+        dependencies: [{ id: 'red4ext', version: '>=1.32.0' }]
+      })
+    ],
+    loadRules: [],
+    compatibility: { entries: [] },
+    policy: { unknownMods: 'warn' }
+  }, null, 2))
+
+  const go = run('generate-manifest.cjs', ['--staged', staged, '--source', outranSource, '--out', path.join(tmp, 'never-outran.json'),
+    '--release', 'v0.0.1', '--channel', 'development', '--protocol-client', '1', '--protocol-server', '2', '--payload-zip', payloadZip])
+  check('generator: refuses a dependency constraint the pinned version does not meet',
+    go.status !== 0 && go.stderr.includes('RELEASE BLOCKED'), go.stderr)
+  check('generator: the refusal names both versions, so the fix is readable from the log',
+    go.status !== 0 && go.stderr.includes('>=1.32.0') && go.stderr.includes('1.31.0'), go.stderr)
+
+  // ...and the other direction: a constraint the pin DOES meet must not refuse. A gate
+  // that refuses the satisfied case would block every ship, which is how gates get
+  // -SkipVerify'd into uselessness.
+  const metSource = path.join(pub, 'met-source.json')
+  fs.writeFileSync(metSource, JSON.stringify({
+    game: { id: 'cyberpunk2077', supportedVersion: '2.31', enforce: 'warn' },
+    components: [
+      component({ id: 'cyberpunk_multiplayer', name: 'CyberpunkMP', class: 'payload', version: undefined, required: true, networkImpact: 'critical', nexus: undefined, dependencies: [{ id: 'red4ext' }] }),
+      component({ id: 'red4ext', name: 'RED4ext', class: 'bundled', version: '1.31.0', required: true, networkImpact: 'critical', nexus: undefined, archive: { name: 'FakeFramework-1.0.0.zip' } }),
+      // Exact-boundary case: >=1.31.0 against a pin of 1.31.0. An off-by-one here would
+      // refuse the set we ship TODAY, so it is worth a check of its own.
+      component({
+        id: 'input_loader',
+        name: 'Input Loader',
+        class: 'bundled',
+        version: '0.2.6',
+        required: true,
+        networkImpact: 'critical',
+        nexus: undefined,
+        archive: { name: 'FakeFramework-1.0.0.zip' },
+        dependencies: [{ id: 'red4ext', version: '>=1.31.0' }]
+      }),
+      // An unparseable range is advice, not a refusal - same posture as every other
+      // unjudgeable thing in the generator. It must warn and still generate.
+      component({ id: 'helper', name: 'Helper', dependencies: [{ id: 'red4ext', version: '^1.31.0' }] })
+    ],
+    loadRules: [],
+    compatibility: { entries: [] },
+    policy: { unknownMods: 'warn' }
+  }, null, 2))
+
+  const gm = run('generate-manifest.cjs', ['--staged', staged, '--source', metSource, '--out', path.join(tmp, 'met.json'),
+    '--release', 'v0.0.1', '--channel', 'development', '--protocol-client', '1', '--protocol-server', '2', '--payload-zip', payloadZip])
+  check('generator: a satisfied constraint generates (>= is inclusive at the boundary)',
+    gm.status === 0, gm.stderr || gm.stdout)
+  check('generator: an unparseable version range warns but does not refuse',
+    gm.status === 0 && gm.stdout.includes('could not be parsed'), gm.stdout)
+
   // --- refusals: the helper rule (crew decree 2026-08-22) ---------------------
   // Content mods are never load-bearing. Three doors, each planted and each
   // expected slammed: a required nexus component (the digest admission test),
@@ -273,11 +349,11 @@ try {
     mods: [{ nexusModId: 4242, name: 'Listed Mod', required: false, requires: ['cyber_engine_tweaks'] }]
   }, null, 2))
 
-  const gm = run('generate-manifest.cjs', ['--staged', staged, '--source', listSource, '--out', path.join(tmp, 'never-modlist.json'),
+  const gl = run('generate-manifest.cjs', ['--staged', staged, '--source', listSource, '--out', path.join(tmp, 'never-modlist.json'),
     '--release', 'v0.0.1', '--channel', 'development', '--protocol-client', '1', '--protocol-server', '2',
     '--payload-zip', payloadZip, '--modlist', badModlist])
   check('generator: refuses a modlist entry whose requires pulls in an incompatible mod',
-    gm.status !== 0 && gm.stderr.includes('cyber_engine_tweaks') && gm.stderr.includes('Listed Mod'), gm.stderr)
+    gl.status !== 0 && gl.stderr.includes('cyber_engine_tweaks') && gl.stderr.includes('Listed Mod'), gl.stderr)
 
   // An id nobody can resolve is a WARNING, never a refusal: it may be a typo or a mod we
   // have not catalogued, and blocking a ship on a guess teaches people to skip the gate.

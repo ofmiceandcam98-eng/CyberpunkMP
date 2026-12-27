@@ -36,16 +36,16 @@ import CyberpunkMP.World.*
 // over a bright backdrop (the dossier fix, 6e4265f), and this panel is semi-transparent over
 // live gameplay, which is busier still. A token is a starting point; readability wins.
 
-public func MpTrCyan() -> HDRColor = new HDRColor(0.24, 0.91, 0.94, 1.0)      // #3ce8ef
-public func MpTrCyanDim() -> HDRColor = new HDRColor(0.11, 0.43, 0.47, 1.0)   // #1d6e77
-public func MpTrRed() -> HDRColor = new HDRColor(0.96, 0.22, 0.29, 1.0)       // #f4374a
-public func MpTrRedDim() -> HDRColor = new HDRColor(0.48, 0.12, 0.17, 1.0)    // #7a1f2c
-public func MpTrGold() -> HDRColor = new HDRColor(0.96, 0.82, 0.20, 1.0)      // #f5d033
-public func MpTrInk() -> HDRColor = new HDRColor(0.91, 0.93, 0.95, 1.0)       // #e8eef2
-public func MpTrInkDim() -> HDRColor = new HDRColor(0.62, 0.67, 0.72, 1.0)    // #9dabb7
-public func MpTrInkFaint() -> HDRColor = new HDRColor(0.43, 0.47, 0.52, 1.0)  // #6d7986
-public func MpTrPanel() -> HDRColor = new HDRColor(0.063, 0.047, 0.086, 1.0)  // panel fill
-public func MpTrVoid() -> HDRColor = new HDRColor(0.031, 0.031, 0.047, 1.0)   // #08080c, notch
+public func MpTrCyan() -> HDRColor = HDRColor(0.24, 0.91, 0.94, 1.0)      // #3ce8ef
+public func MpTrCyanDim() -> HDRColor = HDRColor(0.11, 0.43, 0.47, 1.0)   // #1d6e77
+public func MpTrRed() -> HDRColor = HDRColor(0.96, 0.22, 0.29, 1.0)       // #f4374a
+public func MpTrRedDim() -> HDRColor = HDRColor(0.48, 0.12, 0.17, 1.0)    // #7a1f2c
+public func MpTrGold() -> HDRColor = HDRColor(0.96, 0.82, 0.20, 1.0)      // #f5d033
+public func MpTrInk() -> HDRColor = HDRColor(0.91, 0.93, 0.95, 1.0)       // #e8eef2
+public func MpTrInkDim() -> HDRColor = HDRColor(0.62, 0.67, 0.72, 1.0)    // #9dabb7
+public func MpTrInkFaint() -> HDRColor = HDRColor(0.43, 0.47, 0.52, 1.0)  // #6d7986
+public func MpTrPanel() -> HDRColor = HDRColor(0.063, 0.047, 0.086, 1.0)  // panel fill
+public func MpTrVoid() -> HDRColor = HDRColor(0.031, 0.031, 0.047, 1.0)   // #08080c, notch
 
 // The panel is more opaque than the mockup's .62 alpha on purpose: the mockup composites over a
 // static screenshot, and a live game frame behind text at read size needs a firmer backing.

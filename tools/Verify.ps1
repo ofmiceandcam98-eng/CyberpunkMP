@@ -495,7 +495,7 @@ if (-not $SkipTests) {
             # requires compiling with /utf-8". The real build already sets it; without it
             # here, any test that includes spdlog fails to compile for a reason that has
             # nothing to do with the test.
-            $r = cmd /c "`"$vcvars`" >nul 2>&1 && cl /nologo /std:c++17 /utf-8 /EHsc $inc /I `"$src`" /Fe:`"$exe`" /Fo:`"$out\\`" `"$($t.FullName)`" 2>&1"
+            $r = cmd /c "`"$vcvars`" >nul 2>&1 && cl /nologo /std:c++17 /utf-8 /EHsc /W4 $inc /I `"$src`" /Fe:`"$exe`" /Fo:`"$out\\`" `"$($t.FullName)`" 2>&1"
 
             if ($LASTEXITCODE -ne 0) {
                 $err = ($r | Where-Object { $_ -match 'error' } | Select-Object -First 3) -join ' | '
@@ -600,9 +600,18 @@ if (-not $SkipTests) {
         Write-Host "  !!    no node found - JS selftests SKIPPED" -ForegroundColor Yellow
     }
     else {
-        $selftests = Get-ChildItem (Join-Path $Repo "code") -Recurse -Filter "*.selftest.mjs" `
-                     -ErrorAction SilentlyContinue |
-                     Where-Object { $_.FullName -notmatch '\\node_modules\\' }
+        # BOTH roots, and both module flavours. The glob here used to search code\ only,
+        # for *.selftest.mjs only - which left tools\manifest\selftest.cjs ungated: the
+        # one suite covering the manifest that reaches every player. It was found the way
+        # these always are - it sat BROKEN (a duplicate const, so it would not even parse)
+        # and Verify went green regardless. That is precisely the failure the note above
+        # describes, one directory across, so the answer is the same: discover, never list.
+        $selftests = @(
+            Get-ChildItem (Join-Path $Repo "code"), (Join-Path $Repo "tools") -Recurse `
+                -Include "*.selftest.mjs", "*.selftest.cjs", "selftest.cjs", "selftest.mjs" `
+                -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -notmatch '\\node_modules\\' }
+        ) | Sort-Object FullName -Unique
 
         if (-not $selftests) {
             Fail -Summary "no JS selftests were found at all" `

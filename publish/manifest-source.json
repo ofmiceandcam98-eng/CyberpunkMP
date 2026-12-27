@@ -24,6 +24,36 @@
     "not been classified yet - the scanner replaces it with the real one.",
     "Authors marked 'see Nexus page' are likewise awaiting that same pass.",
     "",
+    "PATCH 2.51 - WHY THE PINS DID NOT MOVE (2026-12-26). The game is on 2.51; upstream",
+    "shipped 2.51 support on 2026-12-14. The pins here are still the 2.31 set, deliberately:",
+    "  - RED4ext 1.32.0 RAISED its minimum supported game version to 2.51 (its own release",
+    "    notes, verbatim). So the 2.51 framework set does not merely add 2.51 - it DROPS",
+    "    every earlier patch. A flat bump hands an unbootable install to anyone not yet on",
+    "    2.51, and it cannot be softened per player: there is exactly one prerequisite set",
+    "    in this file, one manifest per release, and one install digest.",
+    "  - That digest is the join gate. It is id:version:archive.sha256 over every component",
+    "    with required:true + audience:all, computed byte-identically in the launcher",
+    "    (manifest.js) and the server (GameServer.cpp). Changing ANY pinned prerequisite",
+    "    version changes the digest, so a pin bump is a flag day: server and every client",
+    "    move together or nobody joins. It is not a routine edit and never a staged one.",
+    "  - The schema has no version-conditional prerequisite set and cannot grow one here:",
+    "    two prerequisite sets for one release means two valid digests, which is the single",
+    "    join gate gone. Test builds already need no manifest (ShipTestBuild.ps1 generates",
+    "    none - only Ship.ps1 does), so 2.51 can be PROVEN on a test build without this",
+    "    file changing by one byte. That is the lane; use it before touching these pins.",
+    "  - game.supportedVersion stays 2.31 / enforce warn. Flipping enforce to block is the",
+    "    launcher's designed patch-day response (main.js, THE GAME-VERSION GATE) and it",
+    "    would stop Play for every player on 2.51 - which, Steam having auto-updated, is",
+    "    all of them. That is a release decision for the crew, not a compatibility fact,",
+    "    and it takes effect only at the next ship because the manifest is fetched from the",
+    "    latest release. Left for a human on purpose.",
+    "  - Ordering, when the bump is authorised: RED4ext FIRST (1.32.0+), then ArchiveXL,",
+    "    TweakXL, Codeware and Input Loader, which every one of them declare RED4ext 1.32.0+.",
+    "    redscript is last and is NOT routine - 1.0.x is a compiler rewrite our scripts do",
+    "    not currently compile under, and the 0.5 line has had no release since 2.51 landed.",
+    "    The generator now REFUSES a set where a declared constraint outruns the pinned",
+    "    version, so getting this order wrong stops the ship instead of a player's game.",
+    "",
     "THE HELPER RULE (crew decree, 2026-08-22): content mods are never load-bearing.",
     "The generator REFUSES a class:nexus component with required:true, refuses",
     "required:true on any id outside its load-bearing allowlist (the payload plus",
@@ -101,7 +131,7 @@
       "license": "MIT",
       "archive": { "name": "Codeware-1.21.2.zip" },
       "dependencies": [
-        { "id": "red4ext", "version": ">=1.29.0" }
+        { "id": "red4ext", "version": ">=1.31.0" }
       ]
     },
     {
@@ -118,7 +148,7 @@
       "license": "MIT",
       "archive": { "name": "ArchiveXL-1.28.6.zip" },
       "dependencies": [
-        { "id": "red4ext", "version": ">=1.29.0" }
+        { "id": "red4ext", "version": ">=1.31.0" }
       ]
     },
     {
@@ -135,7 +165,7 @@
       "license": "MIT",
       "archive": { "name": "TweakXL-1.12.0.zip" },
       "dependencies": [
-        { "id": "red4ext", "version": ">=1.29.0" }
+        { "id": "red4ext", "version": ">=1.31.0" }
       ]
     },
     {
@@ -152,7 +182,7 @@
       "license": "MIT",
       "archive": { "name": "InputLoader-0.2.6.zip" },
       "dependencies": [
-        { "id": "red4ext" }
+        { "id": "red4ext", "version": ">=1.31.0" }
       ]
     },
     {
