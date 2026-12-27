@@ -51,6 +51,12 @@ the send pattern, so a message somebody had deliberately stopped sending still c
 - **It is a lint, not a proof.** It confirms both halves *exist*; it cannot tell you the
   handler does something useful, or that the send is reachable. A message can pass this and
   still be dead.
+- **It assumes a send is a DECLARATION** (`server::NotifyX notify;`). Verified against the tree
+  on 2026-12-27: every send in `code/server` and `code/client` is written that way, 60 distinct
+  types across both. A send written as a TEMPORARY passed straight into a call
+  (`SendToClient(server::NotifyX{...})`) would be MISSED, and the message would be falsely
+  reported as never sent. If that style ever appears, widen `sends()` - do not exempt the
+  message, which would hide a real bug behind a tool limitation.
 - It does not scan redscript for handlers. No message is currently handled there, so this has
   not bitten — but if a redscript handler is ever added, this will report a false positive.
   Fix it by extending `collect()`, not by exempting the message.
