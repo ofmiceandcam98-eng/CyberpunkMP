@@ -41,6 +41,16 @@ static constexpr uint64_t kAmmo = 0x2222;
 // Two accounts, one character each, seeded through a real players.json.
 static void Seed(const std::filesystem::path& acPath, int64_t aMoneyA, int64_t aMoneyB)
 {
+    // Clearing the shard is part of seeding now. Once players.d/ exists it is authoritative
+    // and a freshly written players.json is IGNORED - so without this, every case after the
+    // first silently reran the first case's balances. That is the same trap the store warns
+    // about for backup restores, and it is why these suites are worth keeping honest.
+    {
+        std::error_code seedEc;
+        std::filesystem::remove_all(acPath.parent_path() / (acPath.stem().string() + ".d"), seedEc);
+        std::filesystem::remove(acPath.string() + ".pre-split", seedEc);
+    }
+
     nlohmann::json doc = nlohmann::json::array();
 
     auto make = [](const char* acDiscord, const char* acCharacterId, int64_t aMoney,

@@ -71,6 +71,51 @@ static const char* kLegacyFile = R"([
   }
 ])";
 
+// Writing players.json is no longer enough to express "start from this state". Once
+// players.d/ exists it is authoritative and the legacy file is ignored, so a re-seed without
+// this would silently rerun the PREVIOUS case's data.
+static void SeedLegacy(const std::filesystem::path& acPath)
+{
+    std::error_code ec;
+    std::filesystem::remove_all(acPath.parent_path() / (acPath.stem().string() + ".d"), ec);
+    std::filesystem::remove(acPath.string() + ".pre-split", ec);
+    std::ofstream f(acPath, std::ios::binary);
+    f << kLegacyFile;
+}
+
+// Every record file, concatenated in a stable order. This is what "what is on disk" means
+// now that a store owns a directory rather than a file - and it is what a dry run must
+// leave untouched.
+static std::string ShardSnapshot(const std::filesystem::path& acPath)
+{
+    const auto dir = acPath.parent_path() / (acPath.stem().string() + ".d");
+    std::error_code ec;
+    std::vector<std::filesystem::path> files;
+
+    if (std::filesystem::is_directory(dir, ec))
+    {
+        for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+        {
+            if (e.is_regular_file(ec))
+                files.push_back(e.path());
+        }
+    }
+
+    std::sort(files.begin(), files.end());
+    std::string all;
+
+    for (const auto& p : files)
+    {
+        std::ifstream in(p, std::ios::binary);
+        std::ostringstream buf;
+        buf << in.rdbuf();
+        all += p.filename().string();
+        all += buf.str();
+    }
+
+    return all;
+}
+
 int main()
 {
     std::error_code ec;
@@ -82,7 +127,7 @@ int main()
     const auto path = dir / "players.json";
 
     { // a legacy file loads, and every character is an unmigrated candidate
-        { std::ofstream f(path, std::ios::binary); f << kLegacyFile; }
+        SeedLegacy(path);
 
         PlayerStore store;
         store.Load(path);
@@ -94,12 +139,21 @@ int main()
         Check(report.AlreadyMigrated == 0, "none is already migrated");
         Check(report.CanCommit(), "the population is safe to migrate");
 
-        // N. the dry run changed nothing on disk
-        Check(Read(path) == kLegacyFile, "InspectEconomyMigration wrote NOTHING to disk");
+        // N. the dry run changed nothing on disk.
+        //
+        // Measured against the SHARD, not against players.json. Load now splits the legacy
+        // document into one file per record and retires the original, so the legacy file is
+        // no longer where "on disk" lives - comparing against it would test the migration
+        // rather than the dry run. The property being asserted is unchanged: Inspect reports
+        // and writes nothing.
+        const auto before = ShardSnapshot(path);
+        (void)store.InspectEconomyMigration();
+        Check(ShardSnapshot(path) == before,
+              "InspectEconomyMigration wrote NOTHING to disk");
     }
 
     { // SUCCESS: disk and RAM both migrated, possessions identical
-        { std::ofstream f(path, std::ios::binary); f << kLegacyFile; }
+        SeedLegacy(path);
 
         PlayerStore store;
         store.Load(path);
@@ -150,9 +204,32 @@ int main()
                   "a RETIRED character is migrated as well - a restore must not reopen the line");
         }
 
-        // Stage 1's backup exists beside it
-        Check(std::filesystem::exists(std::filesystem::path(path).concat(".bak")),
-              "the atomic write left a backup, so the pre-migration state is recoverable");
+        // The pre-migration state is still recoverable, in TWO places now.
+        //
+        // Records live one per file, so there is no single players.json.bak any more - each
+        // record file carries its own backup from the atomic write that produced it. The
+        // retired players.json.pre-split left by the split is the second copy, and it is the
+        // one that predates the migration entirely.
+        {
+            const auto dirPath = path.parent_path() / (path.stem().string() + ".d");
+            std::error_code bakEc;
+            bool anyBackup = false;
+
+            if (std::filesystem::is_directory(dirPath, bakEc))
+            {
+                for (const auto& e : std::filesystem::directory_iterator(dirPath, bakEc))
+                {
+                    if (e.path().extension() == ".bak")
+                        anyBackup = true;
+                }
+            }
+
+            const bool retired = std::filesystem::exists(path.string() + ".pre-split", bakEc);
+
+            Check(anyBackup || retired,
+                  "the pre-migration state is recoverable - per-record backups, or the "
+                  "retired pre-split file");
+        }
     }
 
     { // IDEMPOTENCY through the real path
@@ -188,10 +265,15 @@ int main()
         ])";
 
         { std::ofstream f(blockedPath, std::ios::binary); f << withBad; }
-        const auto before = Read(blockedPath);
-
         PlayerStore store;
         store.Load(blockedPath);
+
+        // Captured AFTER Load, deliberately. Load performs the one-off split of the legacy
+        // document into per-record files, which is a legitimate write and has nothing to do
+        // with the migration under test. Taking the baseline before it would measure the
+        // split rather than the commit, and the assertion below would fail for a reason
+        // nobody cares about.
+        const auto blockedBefore = ShardSnapshot(blockedPath);
 
         EconomyMigration::Report report;
         std::string error;
@@ -202,7 +284,15 @@ int main()
         Check(!error.empty(), "and a reason is returned");
 
         // DISK unchanged
-        Check(Read(blockedPath) == before, "DISK: nothing was written");
+        // Compared against the SHARD, because Load has already split blockedPath into
+        // blockedPath.d/ and retired the original - so reading the legacy path compares two
+        // empty strings and would pass no matter what the store did.
+        //
+        // The property is unchanged and still worth guarding: a population BLOCKED by
+        // validation is refused before a single byte is written. That is stronger than what
+        // a mid-write failure can promise now that records are separate files, and it is the
+        // case that matters most - a negative balance must never half-migrate anybody.
+        Check(ShardSnapshot(blockedPath) == blockedBefore, "DISK: nothing was written");
 
         // RAM unchanged - the good character was NOT migrated either
         const auto* pRecord = store.Find("1");
@@ -264,8 +354,26 @@ int main()
         { std::ofstream f(racy, std::ios::binary); f << kLegacyFile; }
         store2.Load(racy);
 
-        std::filesystem::remove(racy, ec);
-        std::filesystem::create_directories(racy, ec);   // now a directory
+        // Make the WRITE impossible, which now means breaking the shard rather than the
+        // legacy path: Load has already split racy.json into racy.d/ and retired it, so
+        // replacing racy.json with a directory would block nothing at all. Replacing a
+        // RECORD FILE with a directory is the equivalent injection - the store cannot read
+        // it back and cannot replace it, so that record refuses to persist.
+        {
+            const auto racyDir = racy.parent_path() / (racy.stem().string() + ".d");
+            std::error_code injEc;
+
+            for (const auto& e : std::filesystem::directory_iterator(racyDir, injEc))
+            {
+                if (e.path().extension() != ".json")
+                    continue;
+
+                const auto victim = e.path();
+                std::filesystem::remove(victim, injEc);
+                std::filesystem::create_directories(victim, injEc);
+                break;
+            }
+        }
 
         EconomyMigration::Report report;
         std::string error;

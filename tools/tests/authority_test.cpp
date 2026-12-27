@@ -82,6 +82,16 @@ static void Seed(const std::filesystem::path& acPath,
                  const std::vector<CharacterRecord::ItemStack>& acStacksForA,
                  int64_t aMoneyA, int64_t aMoneyB)
 {
+    // The shard is cleared FIRST. Once players.d/ exists it is authoritative and a freshly
+    // written players.json is ignored entirely - which is exactly the operational trap the
+    // store now warns about, and it silently made the second section seed itself with the
+    // FIRST section's leftovers until that was found.
+    {
+        std::error_code seedEc;
+        std::filesystem::remove_all(acPath.parent_path() / (acPath.stem().string() + ".d"), seedEc);
+        std::filesystem::remove(acPath.string() + ".pre-split", seedEc);
+    }
+
     nlohmann::json doc = nlohmann::json::array();
 
     const auto make = [](const char* acpDiscord, const char* acpCharacterId, int64_t aMoney,
@@ -288,29 +298,23 @@ int main()
                "the two numbers finally agree");
     }
 
-    std::printf("\n-- 2. one file, one process ----------------------------------------\n\n");
+    std::printf("\n-- 2. two instances, one shard --------------------------------\n\n");
 
     /*
-     * TWO INSTANCES, ONE players.json. The replicable-instance constraint, measured.
+     * THE WHOLE-FILE CLOBBER, NOW CLOSED. This section used to be a DEFECT WITNESS.
      *
-     * The sequence below is not a race and needs no threads - the writes are strictly
-     * ordered, and the clobber happens anyway, because Flush does not merge, does not
-     * compare, and does not lock: it serialises every record this process holds and replaces
-     * the file with them.
+     * Flush used to serialise every record this process holds and replace players.json with
+     * them. No threads were needed to lose data - the writes were strictly ordered and the
+     * clobber happened anyway, because a whole-document write carries the writer's ENTIRE
+     * view of the world, including the records it has not touched since it loaded them.
      *
-     *     both instances load the same file      - both now hold their own copy of A and B
-     *     instance 1 commits a trade and flushes - the file is correct
-     *     instance 2 touches ANY record and flushes
-     *         -> instance 2's pre-trade snapshot becomes the file
+     * Records now live one per file, and a write is refused when the file changed since we
+     * read it. So the sequence below ends with both instances' work intact, instead of
+     * whichever one flushed last.
      *
-     * So the pistol is on B in instance 1's memory and on A on disk at the same time. Either
-     * instance restarting, or any third reader, sees a world where the trade never happened
-     * while instance 1 keeps telling its clients that it did. AtomicWrite makes the write
-     * all-or-nothing against a CRASH; it does nothing whatsoever about a second writer.
-     *
-     * Remember() is used as the second instance's mutation because it is the most ordinary
-     * thing a server does - it is what a disconnect writes - which is the point: this needs
-     * no economy call on the second instance at all.
+     * Remember() is still the second instance's mutation, because it is the most ordinary
+     * thing a server does - it is what a disconnect writes - and it needs no economy call at
+     * all. That is what made the old bug so easy to hit by accident.
      */
     {
         Seed(path, {{kPistol, 1}}, 1000, 1000);
@@ -318,8 +322,8 @@ int main()
         PlayerStore instanceOne;
         PlayerStore instanceTwo;
 
-        instanceOne.Load(path);
-        instanceTwo.Load(path);   // the snapshot that is about to become authoritative
+        instanceOne.Load(path);   // migrates the seed into the shard
+        instanceTwo.Load(path);   // reads the shard; the snapshot that used to win
 
         PlayerStore::TradeSide left;
         left.CharacterId = "CHAR-A";
@@ -336,46 +340,43 @@ int main()
         {
             PlayerStore reader;
             reader.Load(path);
-
             const auto* pA = CharacterOf(reader, "111");
             const auto* pB = CharacterOf(reader, "222");
-
             Expect(pA && pB && pA->Money == 500 && pB->Money == 1500 &&
                        PlayerStore::HeldQuantity(*pB, kPistol) == 1,
-                   "and the file on disk agrees - the trade is durable, for now");
+                   "the trade is on disk");
         }
 
-        // An ordinary position save on the other instance. No economy call, no trade.
+        // An ordinary position save on the other instance. No economy call, no trade. This
+        // is the flush that used to revert everything above.
         instanceTwo.Remember("111", "111", glm::vec3(0.f, 0.f, 0.f), 0.f);
         instanceTwo.Flush();
 
         {
             PlayerStore reader;
             reader.Load(path);
-
             const auto* pA = CharacterOf(reader, "111");
             const auto* pB = CharacterOf(reader, "222");
 
-            Expect(pA && pB && pA->Money == 1000 && pB->Money == 1000,
-                   "DEFECT WITNESS: the balances are back to what they were before the trade "
-                   "(flips when the store stops owning the whole file - a database, or a "
-                   "per-record write, is the fix; a mutex is not, because the writers are "
-                   "different processes)");
+            Expect(pA && pB && pA->Money == 500 && pB->Money == 1500,
+                   "FIXED: the balances still reflect the trade - instance 2's stale snapshot "
+                   "did not become the file");
 
-            Expect(pA && PlayerStore::HeldQuantity(*pA, kPistol) == 1,
-                   "DEFECT WITNESS: the pistol is back on the SENDER on disk");
+            Expect(pB && PlayerStore::HeldQuantity(*pB, kPistol) == 1,
+                   "FIXED: the pistol is still on the RECIPIENT on disk");
 
-            const auto* pLiveB = CharacterOf(instanceOne, "222");
+            Expect(pA && PlayerStore::HeldQuantity(*pA, kPistol) == 0,
+                   "FIXED: and it is NOT also back on the sender - one pistol, in one place");
 
-            Expect(pLiveB && PlayerStore::HeldQuantity(*pLiveB, kPistol) == 1,
-                   "DEFECT WITNESS: while instance 1 still has it on the RECIPIENT - one "
-                   "pistol exists twice, in two places that both believe they are right");
+            Expect(pB && pB->Money == 1500,
+                   "FIXED: a record instance 2 never touched is left exactly as instance 1 "
+                   "wrote it, rather than reverted to instance 2's stale copy of it");
         }
     }
 
     std::filesystem::remove_all(dir, ec);
 
     std::printf("\n%s\n", failures ? "FAILURES"
-                                   : "all authority witnesses hold - BOTH HOLES ARE STILL OPEN");
+                                   : "both holes are CLOSED and guarded here");
     return failures ? 1 : 0;
 }

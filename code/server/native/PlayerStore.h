@@ -6,6 +6,7 @@
 #include <mutex>    // Flush is serialised - see its note
 
 #include "AtomicWrite.h"
+#include "RecordFiles.h"    // one file per record - see Flush
 #include "EconomyMigration.h"
 #include "EconomyMutator.h"    // trade routes its arithmetic through the one boundary
 #include "CharacterRecord.h"
@@ -85,13 +86,101 @@ struct PlayerStore
     {
         m_path = acPath;
 
-        std::ifstream file(m_path);
-        if (!file.is_open())
-            return;   // nobody has played yet - a normal first run
+        m_shard.Dir = ShardDirFor(m_path);
+
+        /*
+         * THE SHARD IS AUTHORITATIVE WHENEVER IT EXISTS.
+         *
+         * Records used to live in one players.json, rewritten whole on every save. That is
+         * what let two server instances destroy each other - see Flush for the mechanism.
+         * They now live one-per-file in players.d/, and this is the moment the two formats
+         * meet.
+         *
+         * The rule is deliberately a HARD PRECEDENCE rather than a merge: if the directory
+         * exists it wins outright and the legacy file is not even read. Merging the two
+         * would mean guessing which copy of a record is newer, and the only honest input to
+         * that guess - a timestamp - is exactly what a crash or a clock skew makes a lie.
+         *
+         * Both formats are then fed through the SAME parse and repair path below, because
+         * the id backfill and the duplicate-stack collapse must happen identically whichever
+         * way the records arrived. A second copy of that logic for the shard path would be a
+         * second place for it to drift.
+         */
+        size_t unreadable = 0;
+        const auto shardRecords = RecordFiles::LoadAll(m_shard, &unreadable);
+        const bool fromShard = !shardRecords.empty();
+
+        if (unreadable > 0)
+        {
+            // Named and counted, never silently absorbed. A record this instance could not
+            // read is a player who will appear to have lost everything, and the next flush
+            // must not treat their absence as deletion - which is why RecordFiles::Write
+            // refuses to overwrite a file it never read.
+            spdlog::error("{} record file(s) could not be read and are MISSING from this "
+                          "instance. They are untouched on disk; this instance will refuse to "
+                          "overwrite them.",
+                          unreadable);
+        }
+
+        std::string document;
+
+        if (fromShard)
+        {
+            /*
+             * A players.json sitting beside a live shard is IGNORED, and that has to be said
+             * out loud rather than left as a quiet precedence rule.
+             *
+             * Before the split, dropping a players.json into place WAS the restore procedure
+             * - it is what a backup, an admin edit or a rollback produces. After the split it
+             * silently does nothing, because the directory wins. Somebody will restore a
+             * backup, watch the server start cleanly, and only discover hours later that it
+             * loaded the shard instead. A log line is cheap; that afternoon is not.
+             *
+             * The retired .pre-split file left by the migration is deliberately NOT what is
+             * checked here - this fires only for a players.json that exists NOW, which after
+             * a migration means somebody put it there on purpose.
+             */
+            std::error_code strayEc;
+
+            if (std::filesystem::exists(m_path, strayEc))
+            {
+                spdlog::warn("{} exists but is being IGNORED - {} holds {} record file(s) and "
+                             "is authoritative. If you restored a backup by putting that file "
+                             "back, it has NOT been loaded; move the directory aside first.",
+                             m_path.string(), m_shard.Dir.string(), shardRecords.size());
+            }
+
+            // Reassembled into the array shape the loader below already understands, rather
+            // than parsing each file separately and pushing records one at a time. One parse
+            // means one place a malformed record can be caught, and it keeps the legacy
+            // pre-rename metadata inspection working unchanged on the whole document.
+            document.reserve(shardRecords.size() * 512);
+            document.push_back('[');
+
+            for (size_t i = 0; i < shardRecords.size(); ++i)
+            {
+                if (i != 0)
+                    document.push_back(',');
+
+                document += shardRecords[i];
+            }
+
+            document.push_back(']');
+        }
+        else
+        {
+            std::ifstream file(m_path);
+            if (!file.is_open())
+                return;   // nobody has played yet - a normal first run
+
+            std::ostringstream buffer;
+            buffer << file.rdbuf();
+            document = buffer.str();
+        }
 
         try
         {
-            const auto data = nlohmann::json::parse(file);
+            const auto data = nlohmann::json::parse(document);
 
             /*
              * Pre-rename metadata, checked on the RAW document before it is deserialised.
@@ -204,6 +293,34 @@ struct PlayerStore
             spdlog::error("Could not read {}: {}. Starting with no saved positions.",
                           m_path.string(), e.what());
             m_records.clear();
+        }
+
+        /*
+         * THE SPLIT, done once, on the first start after this change.
+         *
+         * Forced dirty rather than relying on the repair above having found something: a
+         * file with no duplicate stacks and no missing ids is exactly the healthy case, and
+         * it is the one that would otherwise never migrate - leaving the best-kept servers
+         * on the format with the data-loss bug.
+         *
+         * The legacy file is RETIRED rather than deleted, and only after the shard write has
+         * actually succeeded. See RetireLegacyFile for why the rename is the safe direction.
+         */
+        if (!fromShard && !m_records.empty())
+        {
+            spdlog::info("Splitting {} record(s) out of {} into one file each under {}",
+                         m_records.size(), m_path.string(), m_shard.Dir.string());
+
+            m_dirty = true;
+            Flush();
+
+            if (!m_dirty)
+                RetireLegacyFile();
+            else
+                spdlog::error("The split did not complete - {} is left exactly as it was and "
+                              "remains the authoritative copy. It will be retried on the next "
+                              "start.",
+                              m_path.string());
         }
     }
 
@@ -1291,33 +1408,48 @@ struct PlayerStore
             }
         }
 
-        std::string payload;
+        /*
+         * PERSISTED THROUGH THE SHARD, which CHANGES THIS FUNCTION'S GUARANTEE. Read this
+         * before relying on the old one.
+         *
+         * It used to serialise the whole migrated population and write it with ONE atomic
+         * replace, so the population was marked either entirely or not at all. Records now
+         * live one per file, and there is no single atomic write across a directory - so
+         * that guarantee is not available any more and pretending otherwise would be worse
+         * than losing it.
+         *
+         * What replaces it is IDEMPOTENCE. EconomyMigration::Apply skips a character that is
+         * already marked, and AlreadyMigrated counts them, so a run that writes some records
+         * and fails on others leaves a population that is partly marked and entirely safe to
+         * migrate again - the next run finishes the rest and marks nothing twice. The
+         * property that actually mattered (no character is ever double-migrated, and none is
+         * marked without its data being on disk) still holds; the property that was lost
+         * (every character crosses the line in the same instant) was never observable by
+         * anything but a reader looking at the file mid-write, which per-record files make
+         * impossible anyway.
+         *
+         * MEMORY IS SWAPPED FIRST so Flush serialises the migrated records, and ROLLED BACK
+         * if the flush did not fully succeed - m_dirty surviving a Flush is exactly the
+         * signal that at least one record was refused or failed. Rolling memory back keeps
+         * the old invariant that the server never believes a migration the disk did not take.
+         */
+        auto previous = m_records;
 
-        try
-        {
-            payload = nlohmann::json(candidate).dump(2);
-        }
-        catch (const std::exception& e)
-        {
-            spdlog::error("[MIGRATION] could not serialise the migrated records: {}. Nothing "
-                          "was changed, on disk or in memory.",
-                          e.what());
-            return fail("serialisation failed");
-        }
+        m_records = std::move(candidate);
+        m_dirty = true;
+        FlushLocked();   // the lock is already held by this function
 
-        std::string reason;
-
-        if (!AtomicWrite::Replace(m_path, payload, &reason))
+        if (m_dirty)
         {
-            spdlog::error("[MIGRATION] could not persist: {}. The previous file is intact and "
-                          "NO character was marked migrated.",
-                          reason);
+            m_records = std::move(previous);
+            m_dirty = false;
+
+            spdlog::error("[MIGRATION] could not persist every record. Memory is rolled back "
+                          "and this server has NOT marked the population migrated. Any record "
+                          "that did reach disk is marked and will be skipped next time, so "
+                          "running the migration again is safe and is the fix.");
             return fail("the write failed");
         }
-
-        // Persisted. Only now does the server believe it.
-        m_records = std::move(candidate);
-        m_dirty = false;
 
         spdlog::info("[MIGRATION] economy migration committed: {} character(s) migrated, {} "
                      "already were. Their money and inventory are unchanged; the server now "
@@ -1368,35 +1500,149 @@ struct PlayerStore
         if (!m_dirty)
             return;
 
-        std::string payload;
+        FlushLocked();
+    }
 
-        try
+    /**
+     * The write itself, with the lock ALREADY HELD by the caller.
+     *
+     * Split out because CommitEconomyMigration holds m_writeMutex for the whole commit and
+     * then needs to persist - and calling Flush() from there relocks a non-recursive
+     * std::mutex on the same thread, which is undefined behaviour. It does not hang in a
+     * way anybody would recognise either: MSVC fail-fasts with 0xC0000409, a stack-buffer
+     * overrun code that sends you looking for memory corruption rather than a lock. Making
+     * the locking explicit in the NAME is the cheap way to stop that returning.
+     */
+    void FlushLocked()
+    {
+        size_t written = 0;
+        size_t unchanged = 0;
+        size_t conflicts = 0;
+        size_t failures = 0;
+
+        for (const auto& record : m_records)
         {
-            payload = nlohmann::json(m_records).dump(2);
+            std::string payload;
+
+            try
+            {
+                payload = nlohmann::json(record).dump(2);
+            }
+            catch (const std::exception& e)
+            {
+                // Serialised into memory first, so a record that cannot be serialised costs
+                // a log line rather than a file. Per record now rather than per document:
+                // one unserialisable record used to cost EVERY record its save.
+                spdlog::error("Could not serialise record {}: {}. Its file is UNCHANGED and "
+                              "still valid; every other record is still written.",
+                              record.DiscordId, e.what());
+                ++failures;
+                continue;
+            }
+
+            std::string detail;
+
+            switch (RecordFiles::Write(m_shard, record.DiscordId, payload, &detail))
+            {
+            case RecordFiles::Result::Written:
+                ++written;
+
+                if (!detail.empty())
+                    spdlog::warn("record {}: {}", record.DiscordId, detail);
+
+                break;
+
+            case RecordFiles::Result::Unchanged:
+                ++unchanged;
+                break;
+
+            case RecordFiles::Result::Conflict:
+                // NOT overwritten, and deliberately loud. Another process changed this
+                // record since we read it, and there is no generic way to reconcile two
+                // divergent records - so both are kept: theirs on disk, ours in memory and
+                // still dirty. A silent overwrite would keep one and call it a save.
+                spdlog::error("[CONCURRENCY] record {} NOT written: {}. Another server "
+                              "instance owns this player. Our copy is kept in memory and will "
+                              "be retried; nothing on disk was overwritten.",
+                              record.DiscordId, detail);
+                ++conflicts;
+                break;
+
+            case RecordFiles::Result::Failed:
+                spdlog::error("Could not write record {}: {}. The previous file is intact - "
+                              "it will be retried on the next save.",
+                              record.DiscordId, detail);
+                ++failures;
+                break;
+            }
         }
-        catch (const std::exception& e)
+
+        if (written > 0 || conflicts > 0 || failures > 0)
         {
-            spdlog::error("Could not serialise {}: {}. The file on disk is UNCHANGED and still "
-                          "valid; nothing was written.",
-                          m_path.string(), e.what());
+            spdlog::info("Saved {} record(s); {} unchanged, {} refused as conflicts, {} failed",
+                         written, unchanged, conflicts, failures);
+        }
+
+        /*
+         * CLEARED ONLY WHEN EVERY RECORD IS SAFELY ON DISK.
+         *
+         * A conflict counts as not-saved, exactly like a failed write, because from this
+         * instance's point of view they are the same thing: our version is still only in
+         * memory. Leaving the store dirty means the next tick tries again, which is what
+         * recovers the case where the other instance releases the player.
+         *
+         * It also means a PERMANENT conflict logs on every tick rather than once. That is
+         * the intended trade: two instances both believing they own the same player is a
+         * misconfiguration that should be impossible to ignore, and the alternative - going
+         * quiet after the first complaint - is how it would be ignored.
+         */
+        if (conflicts == 0 && failures == 0)
+            m_dirty = false;
+    }
+
+    /**
+     * Where one record's file lives. players.json -> players.d/<id>.json
+     *
+     * Derived from the path the caller gave rather than configured separately, so there is
+     * no way to point the two halves at different places.
+     */
+    static std::filesystem::path ShardDirFor(const std::filesystem::path& acPath)
+    {
+        return acPath.parent_path() / (acPath.stem().string() + ".d");
+    }
+
+    /**
+     * Rename the legacy whole-file document out of the way once the shard holds everything.
+     *
+     * RENAMED, NOT DELETED, and the direction matters. If this build is rolled back, the old
+     * code looks for players.json, does not find it, and starts empty - whereupon its first
+     * save writes a fresh players.json and leaves players.d/ untouched, so rolling forward
+     * again recovers everything. Had the file been LEFT in place, the old code would have
+     * loaded a now-stale document and then written it back over itself, and every change
+     * made since the split would be gone. Starting empty is alarming; starting stale is
+     * silent data loss, so the alarming option is the safe one.
+     *
+     * A failure here is logged and otherwise ignored: the shard is already authoritative by
+     * this point, and Load will not read the legacy file again while the directory exists.
+     */
+    void RetireLegacyFile()
+    {
+        std::error_code ec;
+        const auto retired = m_path.string() + ".pre-split";
+
+        std::filesystem::rename(m_path, retired, ec);
+
+        if (ec)
+        {
+            spdlog::warn("Split finished, but {} could not be renamed to {}: {}. It is now "
+                         "STALE and is no longer read - the directory beside it is "
+                         "authoritative.",
+                         m_path.string(), retired, ec.message());
             return;
         }
 
-        std::string reason;
-
-        if (!AtomicWrite::Replace(m_path, payload, &reason))
-        {
-            spdlog::error("Could not write {}: {}. The previous file is intact - it will be "
-                          "retried on the next save.",
-                          m_path.string(), reason);
-            return;
-        }
-
-        // Non-fatal detail from a successful write - a backup that could not be taken.
-        if (!reason.empty())
-            spdlog::warn("{}: {}", m_path.string(), reason);
-
-        m_dirty = false;
+        spdlog::info("Split finished. {} is retired as {} and is no longer read.",
+                     m_path.string(), retired);
     }
 
 private:
@@ -1610,4 +1856,9 @@ private:
     // Serialises Flush. Uncontended on the normal path; see Flush.
     mutable std::mutex m_writeMutex;
     bool m_dirty{false};
+
+    // One directory of record files, plus the exact bytes last read from or written to
+    // each. See RecordFiles - that memory is what makes a foreign write DETECTABLE rather
+    // than something we silently flatten.
+    RecordFiles::Shard m_shard;
 };

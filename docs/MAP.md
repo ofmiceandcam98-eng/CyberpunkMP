@@ -2812,6 +2812,53 @@ on-disk save format for every character and is filed on the Atlas as its own dec
   `engineData->unk61` write are unversioned struct offsets that a patch breaks just as silently,
   and nothing checks them.
 
+### ONE FILE PER RECORD: THE CROSS-PROCESS CLOBBER IS CLOSED (2026-12-27)
+
+`code/server/native/RecordFiles.h` (new) + `PlayerStore`. 27 C++ suites pass, 0 warnings.
+
+- **The bug was never atomicity.** `AtomicWrite` gets temp-write/fsync/rename right and always
+  did. The problem is that a WHOLE-DOCUMENT write carries the writer's entire view of the
+  world, including records it has not touched since it loaded them. A loads, B loads; A changes
+  player 1 and flushes; B changes player 2 and flushes - and player 1 reverts to B's copy. No
+  crash, no race, both writes atomic, both successful, valid JSON throughout. **A mutex cannot
+  fix it: the writers are different PROCESSES.**
+- **Records now live one per file** in `players.d/<id>.json`, and **a write is REFUSED when the
+  file changed since we read it**. Per-record files fix different players on different
+  instances; the refusal covers the case they do not - the same player on two instances, where
+  there is no generic way to merge two divergent records. A refusal keeps BOTH versions; a
+  silent overwrite keeps one and calls it a save.
+- **Exact bytes, not a hash.** A digest would make both questions - changed? changed by someone
+  else? - probabilistic, and a collision's failure mode is a SKIPPED WRITE, which is precisely
+  the bug being fixed.
+- **Never deletes a file.** Records are only appended and mutated; the one `clear()` is on a
+  parse failure, where deleting player files would be the worst possible response.
+- **Migration is FORCED, not conditional on finding damage** - a healthy file is exactly the one
+  that would otherwise never migrate, leaving the best-kept servers on the buggy format. The
+  legacy file is RENAMED to `.pre-split`, never deleted: rolled back, old code finds nothing and
+  starts EMPTY, then writes a fresh file leaving the shard intact, so rolling forward recovers
+  everything. Left in place, old code would load a stale document and write it back over itself.
+  Starting empty is alarming; starting stale is silent data loss.
+- **OPERATIONAL HAZARD, read this before restoring a backup.** Once `players.d/` exists,
+  dropping in a `players.json` DOES NOTHING - the directory wins. That used to be the restore
+  procedure. The store now logs loudly when it sees a stray file beside a live shard. It is not
+  hypothetical: it silently broke three test suites' seed helpers, which is how it was found.
+- **`CommitEconomyMigration`'s guarantee CHANGED, deliberately.** It used to write the whole
+  migrated population in ONE atomic replace - all marked or none. There is no single atomic
+  write across a directory, so that is gone and pretending otherwise would be worse. **Idempotence
+  replaces it**: `EconomyMigration::Apply` skips already-marked characters, so a partial run is
+  safe to re-run and marks nobody twice. The property that mattered (no character double-migrated,
+  none marked without its data on disk) holds. **A population BLOCKED by validation is still
+  refused before a single byte is written** - that case did not weaken.
+- **`Flush()` locks; `FlushLocked()` does not, and the name is the guard.**
+  `CommitEconomyMigration` holds `m_writeMutex` for the whole commit, so calling `Flush()` there
+  relocks a non-recursive `std::mutex` on the same thread. That is UB, and MSVC fail-fasts with
+  **0xC0000409 - a STACK BUFFER OVERRUN code** that sends you hunting for memory corruption
+  rather than a lock. Cost an hour; the name is what stops it returning.
+- **STILL NOT SOLVED: ownership.** This layer DETECTS a concurrent writer; it does not arbitrate.
+  Deciding which instance owns a player does not exist. Two instances both claiming one player
+  now log a conflict every tick rather than destroying each other - deliberate, so a
+  misconfiguration cannot be ignored.
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |
