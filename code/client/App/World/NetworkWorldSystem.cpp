@@ -4506,17 +4506,48 @@ void NetworkWorldSystem::OnDisconnected(Client::EDisconnectReason aReason)
     // that no longer exists - and on a reconnect, try to open it twice.
     m_voiceClient.Stop();
 
-    each([this](flecs::entity entity, EntityComponent&)
-        {
-            DeSpawn(entity.raw_id());
-            entity.destruct();
-        });
+    // DEFERRED, because these two loops delete the entities they are walking.
+    //
+    // `flecs::world::each` is a bare `ecs_each_id`/`ecs_each_next` loop with NO deferring
+    // of its own - checked in the vendored flecs v4.0.3 headers
+    // (addons/cpp/mixins/query/impl.hpp:296-302), not assumed. Outside a defer,
+    // `entity.destruct()` is an immediate `ecs_delete`, which removes the entity from the
+    // table the iterator is mid-way through and swaps the last row into the hole. flecs
+    // knows this is wrong and guards it with ECS_TABLE_LOCK - which expands to NOTHING in a
+    // release build (private/api_defines.h:367-372), so the shipping client gets the
+    // mutation with none of the assert.
+    //
+    // This is the same family as the OnAdd observer that mutated during its own dispatch
+    // (98b12fa) and as the three off-thread flecs calls behind THE crash - flecs is
+    // single-threaded and single-pass by design and complains only in debug. Note the
+    // 0.2s "Spawning entity process" system does its emplace/add/remove safely for a reason
+    // that does not apply here: SYSTEM bodies run inside ecs_progress's deferred window,
+    // while these two run from a network callback with no window at all.
+    //
+    // Why it matters for stability specifically: OnDisconnected runs at the end of EVERY
+    // session and on any mid-play server restart, with one entity per remote player and
+    // vehicle in the world - so the table being walked is exactly as long as the session
+    // was busy, and a crash here reads as "it crashed when I left", which nobody files.
+    //
+    // Note while reading this: DeSpawn ALREADY ends in `entity.destruct()` on the entity it
+    // resolves, so each body deletes the same entity twice. That part is harmless - flecs
+    // ignores a delete of an id that is no longer alive - and it is left alone here on
+    // purpose, because removing a redundant delete and changing when deletes happen are two
+    // changes and only one of them is a bug.
+    defer([this]
+    {
+        each([this](flecs::entity entity, EntityComponent&)
+            {
+                DeSpawn(entity.raw_id());
+                entity.destruct();
+            });
 
-    each([this](flecs::entity entity, SpawningComponent&)
-        {
-            DeSpawn(entity.raw_id());
-            entity.destruct();
-        });
+        each([this](flecs::entity entity, SpawningComponent&)
+            {
+                DeSpawn(entity.raw_id());
+                entity.destruct();
+            });
+    });
 
     App::PuppetRegistry::Clear();
     App::PuppetRegistry::ClearDrivers();
