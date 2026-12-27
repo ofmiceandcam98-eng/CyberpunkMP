@@ -576,9 +576,18 @@ static void TraceDriverless(flecs::entity aEntity, const EntityComponent& aEntit
      * So the condition gets one WARN, the first time it is unmistakable, naming what to go
      * and look at. One line, because a warning printed 960 times is another heartbeat.
      *
-     * Deliberately NOT a bail-out. This netcode is frozen/reference (docs/MAP.md) and the
-     * crash is not yet understood; changing what the interpolator DOES on this path would
-     * be a fix written before the diagnosis. This only makes the diagnosis arrive.
+     * Deliberately NOT a bail-out - and the reason is now ONE reason, not two. The crash is
+     * not yet understood (the Atlas calls the duplicate-vehicle root "LIKELY", not settled),
+     * so changing what the interpolator DOES on this path would be a fix written before its
+     * diagnosis. This only makes the diagnosis arrive.
+     *
+     * The other half of what used to be written here - "this netcode is frozen/reference
+     * (docs/MAP.md)" - IS STALE AND HAS BEEN SINCE 2026-09-09, when the freeze was lifted
+     * (see the map's "~~NETCODE FROZEN~~ - FREEZE LIFTED" entry; its own stated condition,
+     * the server swap, was met, and the swap turned out to be HARDWARE, not a new
+     * implementation). Corrected rather than deleted because a stale freeze citation stops
+     * the next reader from touching code nothing is actually protecting. Whoever does settle
+     * the duplicate-vehicle diagnosis is free to make this bail out; no freeze is in the way.
      */
     constexpr uint32_t cRunawayAt = 40; // ~10s of heartbeat, far past any legitimate stall
 
