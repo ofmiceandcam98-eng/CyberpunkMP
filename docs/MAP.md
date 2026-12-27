@@ -2899,6 +2899,28 @@ on-disk save format for every character and is filed on the Atlas as its own dec
 
 ### THE BRANCH DID NOT COMPILE, AND THREE LIFETIME BUGS ON THE PUPPET PATH (2026-12-27, Cam stream)
 
+> **RESOLVED the same day: it compiles now, BOTH halves.** The heading is kept in the past
+> tense because it is the history that matters - a clean cherry-pick, green suites and a green
+> Verify all coexisted with a client that did not build. What made the compile possible was
+> two things beyond the C3861 fix, and neither is in this section: the submodules
+> (`vendor/{ArchiveXL,Codeware,TweakXL}` are empty in a fresh worktree) and the C# binding
+> generator writing into the wrong repository. Both are written up as the three worktree traps
+> in `docs/CLAUDE-HANDOFF.md`. Measured on `integration/red-foundation`: `xmake -y -j4` exits 0
+> with zero C++, C# and LNK errors, `CyberpunkMP.dll` 5,127,168 bytes and `Server.Native.dll`
+> 6,889,984 bytes, both inside the worktree, both relinked - checked by size and timestamp
+> moving, not by the exit code.
+>
+> **The C3861 was found twice, independently, and fixed twice.** Two sessions wrote the same
+> fix for it, and the same two missing GCC headers, because every agent worktree is branched
+> from `main` - 1189 commits behind - so neither could see the other's landed work. Only one
+> copy of each is on the branch. If a report from a worktree says something is not fixed,
+> check its base before believing it.
+>
+> **Server.Native had never been compiled from a worktree before today.** The C# half died
+> before reaching a single `.cpp`. So any earlier claim about server C++ made from a worktree
+> - the two missing-header fixes included - rested on the static checks alone, and MSVC was
+> never the compiler those two were about.
+
 A stability pass on `integration/red-foundation`. Nothing below is runtime-tested — no
 two-client session has ever run and the launcher still refuses to start on game 2.51 — so
 read every fix as a code-reading argument plus a compile, never as a crash closed.
