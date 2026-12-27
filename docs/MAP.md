@@ -234,6 +234,44 @@ manifest/modlist sections below - those are as of 2026-08-26 still.
   checks pass, including the four that matter: support fails `>= moderator`, `>= event
   staff` and `>= admin`, and still gets four slots.
 
+
+### The integration branch, and the contracts other people build against (2026-12-27, Cam stream)
+
+- **`feat/red-statblock-engine` was 144 commits BEHIND `fork/main`.** Everything built on it
+  sat on a stale base. `integration/red-foundation` is the current-base replay of that work
+  onto `bcc88517`, in a SEPARATE worktree (`C:\Users\Cam\nco-integration`) because `fork/main`
+  vendored RED4ext.SDK in-tree at `904b592a` and switching branches in the main checkout
+  collides with the untracked submodule files. Nothing is pushed.
+- **Two edits could not be replayed as diffs, and in BOTH cases the gap had grown.** This is
+  the lesson, not the detail: a mechanical fix written against an old tree does not transfer.
+  - The 2.51 redscript fix - `fork/main` had NOT done that work and carried MORE `new <struct>(`
+    sites than the feature branch ever had. Re-derived across the whole tree: 52 further sites,
+    for the five types that are structs in REDscript 1.0 (HDRColor, inkMargin, Vector2, Vector4,
+    EulerAngles). The other types are classes and KEEP `new`; `inkWidgetsSet` is
+    `importonly class` and is the one that looks like a struct and is not.
+  - The Verify selftest gate - 20 selftest files exist, 10 were named, so **eight JS suites ran
+    in no gate at all** (redact, frameworkversions, installhealth, peversion, red4extlog,
+    rollback, scriptcompile, address-sweep). All eight pass today, which is exactly why nobody
+    caught it. Now discovered rather than listed, as its own section.
+- **`docs/CONTRACTS.md` is the frozen shared contract set** - character/account/item ids, the
+  permission ladder, revisions, the persistence layout, the protocol flag-day rule, and the
+  seven states every UI must handle. **A separate team is building the UI against it**, so it
+  cites the file behind every claim rather than asking to be trusted, and it carries a
+  known-FALSE section so nobody designs against something that does not work.
+- **`players.json` is gone; records live one per file in `players.d/`.** A write is REFUSED when
+  the file changed since this instance read it. **Once `players.d/` exists, dropping in a
+  `players.json` does NOTHING** - that used to be the restore procedure, and anyone writing
+  backup or admin tooling must target the directory. `CommitEconomyMigration`'s guarantee
+  deliberately weakened from atomic-across-population to idempotent/resumable; a population
+  BLOCKED by validation is still refused before a byte is written.
+- **Verified**: 29 C++ suites pass, 0 failures, 0 warnings at /W4. Redscript compiles against the
+  installed game with 19 errors, **none of them ours** - 15 `DUP_FN_ANN` inside the INSTALLED
+  third-party `Codeware.Global.reds` and 4 `UNRESOLVED_IMPORT` cascading from it.
+- **`persistence_safety_test.cpp` was falsified before being trusted.** It passed first run, so
+  shard precedence was deliberately inverted and it was re-run: 9 of 19 checks failed. Do that
+  to any suite that goes green on its first run.
+- **Still true and still blocking: nothing here is runtime-tested.** No two-client session has
+  ever run. Every claim above is "it compiles and the tests pass".
 ### Landed 2026-09-04 (Cam stream) — the "advertised but never built" class
 - **`/kill` never downed anyone, and the reason was a missing inch.** Server tracked
   `LifeState`, sent `NotifyCombatState.life_state`, the DLL stored `m_downed` and exposed
