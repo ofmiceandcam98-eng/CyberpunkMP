@@ -53,8 +53,8 @@ struct ItemStack { uint64_t Id{0}; uint32_t Quantity{1}; };
 - **There is no per-instance item identity.** Two identical weapons are one stack of 2, not two
   distinguishable objects. A UI that needs to show "this specific sword with this mod" is
   asking for a model that does not exist yet — say so rather than faking it.
-- **One stack per `Id` is now GUARANTEED** server-side (`Economy::NormaliseInventory`, called on
-  load and on save). A UI may rely on that: `Held(id)` is the true total. It was not true before
+- **One stack per `Id` is now GUARANTEED** server-side (`Economy::NormaliseInventory`, called on load at
+  `PlayerStore.h:256` and on save at `ChatSystem.cpp:638`). A UI may rely on that: `Held(id)` is the true total. It was not true before
   2026-12-27, and the gap was an item-duplication exploit.
 
 ---
