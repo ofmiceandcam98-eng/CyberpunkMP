@@ -619,6 +619,31 @@ void ChatSystem::HandleSaveCharacterRequest(const PacketEvent<client::SaveCharac
         }
 
         /*
+         * ONE STACK PER ITEM ID, guaranteed from here on.
+         *
+         * The client emits one stack per item OBJECT, so two identical vests have always
+         * arrived as two stacks of 1. That was not a harmless under-report. Economy::Held and
+         * FindStack answer with the FIRST match, and RemoveItem erases a stack when it empties,
+         * which REVEALS the next one of the same id - so the visible holding was restored after
+         * every spend. Ten stacks of one pistol funded ten honest, fully-validated trades while
+         * the server reported a holding of 1 before each of them, and the recipient ended with
+         * ten. Proven through the real ApplyTrade in tools/tests/authority_test.cpp.
+         *
+         * Collapsing here rather than in the read primitives is deliberate: with one stack per
+         * id, first-match and summing give the same answer, so nothing downstream had to
+         * change and the primitives keep the narrowness they were written for. It also fixes
+         * the client half for free - MpInventory.ServerWants first-matches too, and over a
+         * single merged stack that is simply correct.
+         */
+        if (const auto collapsed = Economy::NormaliseInventory(character); collapsed > 0)
+        {
+            // info, not warn: this is the EXPECTED shape of a client save, not a red flag.
+            // Somebody carrying two of the same grenade trips it legitimately, every save.
+            spdlog::info("[ECONOMY] merged {} duplicate stack(s) on save for character {}",
+                         collapsed, character.CharacterId);
+        }
+
+        /*
          * STAGE 5 OBSERVATION: a client declaring possessions for a MIGRATED character.
          *
          * This is exactly the case Stage 7 will refuse, so it is measured first - the
