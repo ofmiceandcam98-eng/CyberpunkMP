@@ -29,6 +29,7 @@
  * add revisions to it afterwards is the version of this that does not work.
  */
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 

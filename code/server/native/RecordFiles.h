@@ -50,6 +50,7 @@
  * instance is allowed to own a player is a layer above this one and does not exist yet.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
