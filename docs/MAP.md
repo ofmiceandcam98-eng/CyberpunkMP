@@ -380,6 +380,44 @@ manifest/modlist sections below - those are as of 2026-08-26 still.
   with the include set lifted out of the build log until this is fixed.
 - **Still true and still blocking: nothing here is runtime-tested.** No two-client session has
   ever run. Every claim above is "it compiles and the tests pass".
+
+### The combat cluster was mostly already fixed, and the hole is UNDER it (2026-12-27, Cam stream)
+
+Checking the Atlas before starting, rather than after, is what produced this entry - three
+things in this cluster were already fixed in the tree and would have been rediscovered.
+
+- **ALREADY FIXED, do not re-investigate.** The weapon poll runs inside the city every 0.25s
+  (`ef752ba1`, shipped test.108). The fire-rate floor is gone: `Level.cpp:1658-1686` is now a
+  GCRA virtual clock, 40ms sustained with 500ms burst tolerance, which tolerates batched
+  delivery by construction - the per-shot arrival-time test that refused every shot after the
+  first is not there any more. Panam god mode is stripped by the tweak AND re-checked at
+  runtime by `MpStripInheritedGodMode`, called from `AppearanceSystem.reds:252` with a 1s
+  recheck because `NPCManager` runs from `OnPostInitialize`.
+- **THE HOLE: three routed server messages had no client handler at all.**
+  `notify_weapon_event` (27), `notify_weapon_state` (28) and `notify_quickhack_result` (31) are
+  all declared AND routed in `server.proto`'s oneof, and 27 is broadcast to everyone including
+  the shooter. The client handled none of them - the only combat message it handles is
+  `NotifyCombatState` (26), which carries health, max_health and life_state and has no weapon
+  fields, so nothing rode in on it. **Tag 28 now has a handler (`68443974`); 27 and 31 are still
+  dead.**
+- **This is why "other players cannot see your weapon" could not have been confirmed.** That
+  branch's next step said "nothing else to run first". There was: the fix was SEND-side only, so
+  a session would have shown an invisible gun and blamed the poll. A test round would have
+  produced a false negative against code that is probably correct.
+- **Tag 28 stops at transport on purpose, and the tempting fix is a loop.** There is no ammo
+  setter in the installed Codeware RTTI dump or `r6/scripts`, and resyncing `m_mpLastAmmo` to
+  the server's figure - the obvious one-liner - makes the next poll compute
+  `fired = server - client` and **re-send the shots that were just refused**, which the server
+  refuses again. Applying a correction needs a setter confirmed through scc as the API oracle.
+- **The manifest's redscript note inverted overnight** (`e550ae4e`). It said 1.0.x is "a compiler
+  rewrite our scripts do not currently compile under" - true when written 2026-12-26, false after
+  the struct migration landed 02:26 on the 27th (`e1897447`). Our source is 1.0-style and
+  compiles; the pinned `redscript 0.5.32` is now BEHIND the source, not ahead of it. Pins
+  unchanged, gate still 2.5/block.
+- **Every green redscript result on Cam's box is about a compiler nobody ships.** The installed
+  `scc` is REDscript **1.0.0-preview.22**, a preview dated 2025-09-07; 1.0.0 stable is 2026-11-10
+  and current is 1.0.6. Settle which redscript we TARGET before bumping anything - "wait for the
+  0.5 line" stopped being the question.
 ### Landed 2026-09-04 (Cam stream) — the "advertised but never built" class
 - **`/kill` never downed anyone, and the reason was a missing inch.** Server tracked
   `LifeState`, sent `NotifyCombatState.life_state`, the DLL stored `m_downed` and exposed
