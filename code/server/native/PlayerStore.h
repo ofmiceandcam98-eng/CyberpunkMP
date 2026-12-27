@@ -1089,29 +1089,33 @@ struct PlayerStore
         if (aRecord.Characters.empty())
             return false;
 
-        int lowest = -1;
+        // Tracked as a POINTER, not just an index, because the log line below has to name
+        // the character actually being pointed at. Characters is not ordered by slot - a
+        // retire-and-recreate leaves it in insertion order - so front() is not the lowest
+        // slot, and naming it would print somebody else's character in the one line anybody
+        // reads to find out what happened.
+        const CharacterRecord* pLowest = nullptr;
 
         for (const auto& character : aRecord.Characters)
         {
             if (character.Slot == aRecord.ActiveSlot)
                 return false;   // pointed at a real character - nothing to do
 
-            if (lowest < 0 || character.Slot < lowest)
-                lowest = character.Slot;
+            if (!pLowest || character.Slot < pLowest->Slot)
+                pLowest = &character;
         }
 
-        if (lowest < 0 || lowest == aRecord.ActiveSlot)
+        if (!pLowest || pLowest->Slot == aRecord.ActiveSlot)
             return false;
 
         spdlog::warn("[Character] account {} was pointed at EMPTY slot {} while holding {} "
                      "character(s) - repointed at slot {} ('{}'). Left alone, the next spawn "
                      "would have read that hole as a brand-new character, relocated them to "
                      "the arrivals point, and saved whatever body arrived into the empty slot.",
-                     aRecord.DiscordId, aRecord.ActiveSlot, aRecord.Characters.size(), lowest,
-                     aRecord.Characters.front().Name.empty() ? "unnamed"
-                                                             : aRecord.Characters.front().Name.c_str());
+                     aRecord.DiscordId, aRecord.ActiveSlot, aRecord.Characters.size(),
+                     pLowest->Slot, pLowest->Name.empty() ? "unnamed" : pLowest->Name.c_str());
 
-        aRecord.ActiveSlot = lowest;
+        aRecord.ActiveSlot = pLowest->Slot;
         return true;
     }
 

@@ -271,6 +271,58 @@ int main()
                "and the retired one is still kept, not resurrected into the pointer");
     }
 
+    {
+        // STORAGE ORDER IS NOT SLOT ORDER, so "lowest occupied" cannot be read off the front
+        // of the vector. Characters is in INSERTION order - a retire-and-recreate, or simply
+        // making the staff slots out of order, leaves the highest slot sitting first - and the
+        // repair has to walk for the minimum rather than trust position 0.
+        //
+        // The three cases above would all have passed a front()-based implementation, because
+        // in each of them the lowest slot happened to be first. This one does not: slot 2 is
+        // stored before slot 1, so a front() answer would repoint at 2 and the player would
+        // come back as the wrong character - and the warning line would NAME the wrong
+        // character, which is worse, because that line is the only account anybody reads.
+        Wipe(path);
+
+        PlayerStore store;
+        store.Load(path);
+
+        // The record has to exist before a slot past the first can be armed: SelectSlot
+        // answers "no_account" for any non-zero slot on an account it has never stored, so
+        // slot 0 is where every account necessarily begins. Found by this test failing on
+        // its first run against a sequence that skipped it.
+        store.SaveCharacter(kAccount, "zeldfep", MakeCharacter(0, "Temp"));
+
+        Expect(store.SelectSlot(kAccount, 2, kStaff).empty(), "armed slot 2 before slot 1");
+        store.SaveCharacter(kAccount, "zeldfep", MakeCharacter(2, "Vik"));
+
+        Expect(store.SelectSlot(kAccount, 1, kStaff).empty(), "then armed slot 1");
+        store.SaveCharacter(kAccount, "zeldfep", MakeCharacter(1, "Pajeet"));
+
+        // Retiring the first-stored character is what leaves the vector out of slot order.
+        Expect(store.RetireCharacter(kAccount, 0), "retired the character in slot 0");
+
+        {
+            const auto* pRecord = store.Find(kAccount);
+            Expect(pRecord && pRecord->Characters.size() == 2 &&
+                       pRecord->Characters.front().Slot == 2,
+                   "slot 2 is now stored FIRST - storage order is insertion order, not slot order");
+        }
+
+        // Point at the one slot nobody is in.
+        Expect(store.SelectSlot(kAccount, 0, kStaff).empty(), "pointed at the now-empty slot 0");
+
+        PlayerStore reread;
+        reread.Load(path);
+
+        Expect(reread.ActiveSlotFor(kAccount) == 1,
+               "repointed at the lowest occupied slot (1), NOT the first one stored (2)");
+
+        const auto* pActive = reread.FindCharacter(kAccount);
+        Expect(pActive && pActive->Name == "Pajeet",
+               "so the player comes back as the right character, not whichever was stored first");
+    }
+
     Wipe(path);
 
     std::printf("\n%d check(s), %d failure(s)\n", g_checks, g_failed);
