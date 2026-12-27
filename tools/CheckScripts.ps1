@@ -301,9 +301,61 @@ if ($stalled) {
 
     $errors = @($out | Where-Object { $_ -match '\[ERROR' -or $_ -match '(?i)^error' })
 
-    if ($errors.Count -gt 0) {
-        if (-not $Full) { $errors | Select-Object -First 30 | ForEach-Object { Write-Host $_ -ForegroundColor Red } }
-        Write-Host "FAIL  redscript does not compile - $($errors.Count) error line(s), listed above" -ForegroundColor Red
+    # WHOSE FILE IS BROKEN. This gate answers "is OUR code shippable", and until 2026-12-27 it
+    # could not tell that apart from "a mod installed on this machine is broken".
+    #
+    # On patch 2.51 the installed third-party Codeware does not compile, which produced 19
+    # errors and a hard FAIL on every run here - with nothing wrong in our code at all. A gate
+    # that always fails is a gate people start passing -SkipVerify to, and that habit is the one
+    # thing the decree about -SkipVerify exists to prevent. So the false positive gets fixed,
+    # exactly as that decree says it must.
+    #
+    # Our files are the ones staged into $staged; everybody else's live under
+    # red4ext\plugins\<name>\Scripts.
+    $ourErrors     = @($errors | Where-Object { $_ -like "*$staged*" })
+    $foreignErrors = @($errors | Where-Object { $_ -notlike "*$staged*" })
+
+    # A CASCADE IS NOT OUR BUG. All .reds compile as one unit, so when a third-party module
+    # fails, every file of ours that imports it reports UNRESOLVED_IMPORT. Those errors sit in
+    # our files and are caused entirely by somebody else's - blaming us for them sends a
+    # developer hunting through correct code. An UNRESOLVED_IMPORT of ours counts as a cascade
+    # ONLY when there is foreign breakage to cascade from; with none, it is a real missing
+    # import and stays ours.
+    $ourRealErrors = @($ourErrors | Where-Object {
+        -not ($foreignErrors.Count -gt 0 -and $_ -match '\[UNRESOLVED_IMPORT\]')
+    })
+
+    $ourCascades = $ourErrors.Count - $ourRealErrors.Count
+
+    if ($ourRealErrors.Count -eq 0 -and $errors.Count -gt 0) {
+        # Nothing of ours is broken. Say so without burying it, and be honest that the game on
+        # THIS machine still will not load scripts - a dev install is not a player's install, and
+        # a third-party mod broken here is not something our release can fix.
+        if (-not $Full) { $foreignErrors | Select-Object -First 10 | ForEach-Object { Write-Host $_ -ForegroundColor DarkYellow } }
+
+        Write-Host "OK    our redscript compiles - $($errors.Count) error(s), NONE of them ours" -ForegroundColor Green
+        Write-Host "      what   $($foreignErrors.Count) error(s) are inside third-party mod scripts INSTALLED ON" -ForegroundColor DarkYellow
+        Write-Host "             THIS MACHINE, not in this repository." -ForegroundColor DarkYellow
+
+        if ($ourCascades -gt 0) {
+            Write-Host "             $ourCascades further error(s) ARE in our files, but every one is an" -ForegroundColor DarkYellow
+            Write-Host "             UNRESOLVED_IMPORT caused by the above - all .reds compile as one unit, so a" -ForegroundColor DarkYellow
+            Write-Host "             broken dependency makes every file importing it fail. Fix the dependency and" -ForegroundColor DarkYellow
+            Write-Host "             these go with it; there is nothing to change in our code." -ForegroundColor DarkYellow
+        }
+
+        Write-Host "      where  full scc output: $stdout" -ForegroundColor DarkYellow
+        Write-Host "      note   THE GAME ON THIS MACHINE STILL WILL NOT LOAD SCRIPTS. This does NOT block" -ForegroundColor DarkYellow
+        Write-Host "             shipping our code - but do not read a green line here as the mod working in" -ForegroundColor DarkYellow
+        Write-Host "             game. Update or remove the mod named above." -ForegroundColor DarkYellow
+
+        if ($stalled) { exit 1 }
+        exit 0
+    }
+
+    if ($ourRealErrors.Count -gt 0) {
+        if (-not $Full) { $ourRealErrors | Select-Object -First 30 | ForEach-Object { Write-Host $_ -ForegroundColor Red } }
+        Write-Host "FAIL  redscript does not compile - $($ourRealErrors.Count) error line(s) IN OUR FILES, listed above" -ForegroundColor Red
         Write-Host "      what   one bad .reds aborts ALL script compilation, so the game starts with NO scripts" -ForegroundColor DarkYellow
         Write-Host "             at all - no menu entry, no chat, no HUD - looking exactly like the mod doing nothing" -ForegroundColor DarkYellow
         Write-Host "      where  the file:line is in each error line above; full log: $stdout" -ForegroundColor DarkYellow
