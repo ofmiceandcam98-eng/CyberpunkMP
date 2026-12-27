@@ -179,6 +179,32 @@ once: `xmake f -p windows -a x64 --vs_sdkver=10.0.22621.0`. That version is also
 both, in the same commit. Pins are load-bearing (SDK
 10.0.22621, protobuf-cpp 29.3, pnpm 9) — see CONTRIBUTING.md.
 
+**An agent worktree is created from `origin/main`, which is UPSTREAM and two years old.**
+Measured 2026-12-27: all four swarm agents came up on `0ccb0cfa`, and the branch reflog says
+so in as many words - `branch: Created from 0ccb0cfa78222cc...`. That commit is
+`origin/main`, i.e. tiltedphoques' default branch, merged **2024-12-21**. It is **1175
+commits** behind `fork/main` and nothing like the branch the agent was briefed with.
+
+The cause is that **this repo has `origin` = upstream and `fork` = ours**, which is backwards
+from what almost all tooling assumes. Anything resolving "the default branch" goes through
+`origin/HEAD` -> `refs/remotes/origin/main` and lands on upstream. The harness does not expose
+a base-branch setting, so this cannot be configured away from inside a session.
+
+What it costs: two agents independently found and fixed the SAME two bugs on 2026-12-27 (the
+`NetworkWorldSystem` dead-hash caller and the two missing GCC headers), because neither could
+see the other's landed work from a base 1175 commits back. **A worktree report saying "X is
+not fixed" is evidence about that worktree's base, not about the branch.**
+
+Until the remote layout is settled, EVERY agent brief must name the base branch AND require
+`git rev-parse HEAD` be checked against it BEFORE any code is read - reading first is what
+produces confidently-wrong conclusions. All four agents did detect it and reset, so the check
+works; it is just not free.
+
+Local `main` was ALSO stale and tracking upstream (144 behind `fork/main`, pulling from
+tiltedphoques on a bare `git pull`). Fixed on Cam's machine 2026-12-27: it now tracks
+`fork/main` and is level with it. That is local config, not shared - **check it on yours**:
+`git config branch.main.remote` should say `fork`.
+
 **Building from ANY linked worktree needs THREE extra things, and without them "it compiles"
 is not evidence of anything.** All three were found the hard way on 2026-12-27 and are on the
 Atlas. Not just `.claude/worktrees/agent-*`: trap 2 also bit a worktree created by hand
