@@ -2897,6 +2897,61 @@ on-disk save format for every character and is filed on the Atlas as its own dec
   now log a conflict every tick rather than destroying each other - deliberate, so a
   misconfiguration cannot be ignored.
 
+### THE BRANCH DID NOT COMPILE, AND THREE LIFETIME BUGS ON THE PUPPET PATH (2026-12-27, Cam stream)
+
+A stability pass on `integration/red-foundation`. Nothing below is runtime-tested — no
+two-client session has ever run and the launcher still refuses to start on game 2.51 — so
+read every fix as a code-reading argument plus a compile, never as a crash closed.
+
+- **`integration/red-foundation` did not build at all.** `NetworkWorldSystem.cpp:1800` —
+  `error C3861: 'CreateHandle_CharacterCustomizationState': identifier not found`. The
+  dead-hash sweep replaced that `Core::RawFunc` declaration with `kHash_` + a typedef
+  (hash 2710710832 is gone on 2.51) and updated the `AppearanceSystem` caller but **missed
+  the local-dressing caller**. Fixed to the same guarded form. **Trap for the next sweep:
+  `tools/address-sweep/Sweep.ps1` reports by HASH, so a caller that no longer resolves by
+  NAME is invisible to it** — grep the identifier too.
+- **Useful negative, so nobody re-derives it:** the sweep against the installed 2.51
+  library says all **26 unguarded hashes resolve** and exactly the 4 known guarded ones are
+  dead. There is no further latent `TerminateProcess` in a `RawFunc` on this install —
+  including `SetFlags` (1620777158), which sits unguarded between two guarded neighbours in
+  `MakeRemoteDriven` and reads alarming but is fine.
+- **`EntityComponent.Controller` was written through after the engine took the controller
+  away.** `HookIdleController_SetAnimation` only reaches its re-attach path when
+  `m_type == kMulti` is FALSE, which is proof ours is no longer in the slot — yet the stored
+  raw pointer stayed, and `InterpolateEntity` writes four fields through it on the non-null
+  test alone (`InterpolationSystem.cpp:823`, `:963`). **Both early returns in the deferred
+  attach left it in place permanently**, and "no move component right now" is exactly what a
+  vehicle mount produces, because mounting rebuilds a puppet's components. Now forgotten
+  FIRST, before anything can return early, and re-set only on a successful attach.
+- **`MultiMovementController::m_pComponent` and `m_angle` were uninitialised.**
+  `Red::Memory::New` runs the implicit default constructor, and `Attach` can bail on the
+  missing-placement-chain guard BEFORE assigning `m_pComponent` while the engine keeps
+  calling every vtable slot. `GetDeltaTransform` tested `!m_pComponent` — which garbage
+  passes — and not `m_pState`. Both fixed. `m_position`/`m_id` needed nothing: RED4ext's
+  `Vector4` and `EntityID` zero themselves.
+- **`OnDisconnected` deleted the flecs entities it was iterating.** `flecs::world::each` is
+  a bare `ecs_each_id`/`ecs_each_next` loop with **no deferring of its own**
+  (`addons/cpp/mixins/query/impl.hpp:296-302`), and flecs' own guard, `ECS_TABLE_LOCK`,
+  **expands to NOTHING in a release build** (`flecs/private/api_defines.h:367-372`). So the
+  shipping client mutated the table mid-walk and got none of the assert. Wrapped in
+  `defer()`. **The general rule, third flecs fault of this shape after `98b12fa` and THE
+  crash: flecs is single-pass and single-threaded by design and only complains in debug.
+  SYSTEM bodies are safe because `ecs_progress` defers for them; a network callback is not.**
+- **Two missing includes failed the build that serves players.** `EconomyMutator.h` needed
+  `<cstddef>` for `ptrdiff_t`, `RecordFiles.h` needed `<algorithm>` for `sort`. Both arrive
+  by accident on MSVC and not under GCC. A failed container build does not roll back — the
+  old image keeps answering and every updated client is refused at connect.
+- **`tools/AnalyseCrashDump.ps1` could not read a crash dump**, which is its whole job:
+  `$rva = $addr - $owner.Base` collided with the `[object[]]$Rva` PARAMETER (PowerShell names
+  are case-insensitive), so the scalar was wrapped in a one-element array and everything past
+  the module name died. Only the `-Rva` path had ever been exercised, because dumps land on
+  the machine that crashed. Fixed, and it now accepts the report folder as well as the `.dmp`.
+- **There are no NCO crash dumps on Cam's box and there is a reason.** All 51 reports in
+  `%LOCALAPPDATA%\REDEngine\ReportQueue` are **Open77/vanilla** sessions — `red4ext/config.ini`
+  lists `CyberpunkMP`, `Codeware`, `input_loader` and `zzzCyberpunkMP` under `ignored`, and
+  48 of the 51 are GPU asserts, not our code. Check that `ignored` list before concluding
+  from a dump that the mod was loaded.
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |
