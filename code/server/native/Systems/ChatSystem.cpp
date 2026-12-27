@@ -602,45 +602,81 @@ void ChatSystem::HandleSaveCharacterRequest(const PacketEvent<client::SaveCharac
     // before it has read the player's inventory, sends none - and treating that as "they
     // own nothing" would wipe a character's belongings on their next ripperdoc visit. Same
     // reasoning as copying the record before editing it: absence is not a value.
+    //
+    // The two halves share one gate and that is the bug this guard closes: the gate admits
+    // a save on the strength of EITHER half, and the body then rebuilt the inventory
+    // unconditionally - so a save carrying money and no stacks passed on the money and
+    // emptied the pockets. Money has no equivalent exposure: a reported balance of zero
+    // fails the gate on its own, and a save that also carries stacks is reporting a real
+    // capture in which zero is the right answer.
     if (!aMessage.get_inventory().empty() || aMessage.get_money() > 0)
     {
-        character.Inventory.clear();
-        character.Inventory.reserve(aMessage.get_inventory().size());
+        // A capture that found no stacks at all, for a character the server knows owns
+        // some, is a failed read wearing the clothes of a save. Keeping the stored items
+        // cannot invent one - they are the server's own record - and the next honest
+        // capture corrects a character who really did empty out. See
+        // CharacterRecord::WouldWipeStoredInventory for why zero stacks is not plausible.
+        const bool keepStoredItems = CharacterRecord::WouldWipeStoredInventory(
+            pExisting, aMessage.get_inventory().size(), aMessage.get_money());
 
-        for (const auto& stack : aMessage.get_inventory())
+        if (keepStoredItems)
         {
-            // A zero id is not an item, and a zero quantity is not a holding. Both mean
-            // something upstream failed to read properly, and storing them would hand the
-            // player back junk on their next spawn.
-            if (stack.get_id() == 0 || stack.get_quantity() == 0)
-                continue;
+            // character.Inventory already holds the stored items - the record was copied
+            // wholesale above - so keeping them is literally doing nothing to it.
+            spdlog::error("[ECONOMY] REFUSED the inventory half of a save from {} - it "
+                          "reported {} eddies and ZERO stacks for character {}, which holds "
+                          "{} stack(s). A live character is never holding nothing, so this "
+                          "is a failed inventory read; the stored items are KEPT. The balance "
+                          "in this save is still applied.",
+                          pPlayer->Username, aMessage.get_money(), pExisting->CharacterId,
+                          pExisting->Inventory.size());
 
-            character.Inventory.push_back({stack.get_id(), stack.get_quantity()});
+            GServer->GetAuditLog().Record("inventory.wipe_refused", pPlayer->DiscordId,
+                                          pExisting->CharacterId,
+                                          {{"stored_stacks", pExisting->Inventory.size()},
+                                           {"claimed_money", aMessage.get_money()}});
         }
 
-        /*
-         * ONE STACK PER ITEM ID, guaranteed from here on.
-         *
-         * The client emits one stack per item OBJECT, so two identical vests have always
-         * arrived as two stacks of 1. That was not a harmless under-report. Economy::Held and
-         * FindStack answer with the FIRST match, and RemoveItem erases a stack when it empties,
-         * which REVEALS the next one of the same id - so the visible holding was restored after
-         * every spend. Ten stacks of one pistol funded ten honest, fully-validated trades while
-         * the server reported a holding of 1 before each of them, and the recipient ended with
-         * ten. Proven through the real ApplyTrade in tools/tests/authority_test.cpp.
-         *
-         * Collapsing here rather than in the read primitives is deliberate: with one stack per
-         * id, first-match and summing give the same answer, so nothing downstream had to
-         * change and the primitives keep the narrowness they were written for. It also fixes
-         * the client half for free - MpInventory.ServerWants first-matches too, and over a
-         * single merged stack that is simply correct.
-         */
-        if (const auto collapsed = Economy::NormaliseInventory(character); collapsed > 0)
+        else
         {
-            // info, not warn: this is the EXPECTED shape of a client save, not a red flag.
-            // Somebody carrying two of the same grenade trips it legitimately, every save.
-            spdlog::info("[ECONOMY] merged {} duplicate stack(s) on save for character {}",
-                         collapsed, character.CharacterId);
+            character.Inventory.clear();
+            character.Inventory.reserve(aMessage.get_inventory().size());
+
+            for (const auto& stack : aMessage.get_inventory())
+            {
+                // A zero id is not an item, and a zero quantity is not a holding. Both mean
+                // something upstream failed to read properly, and storing them would hand the
+                // player back junk on their next spawn.
+                if (stack.get_id() == 0 || stack.get_quantity() == 0)
+                    continue;
+
+                character.Inventory.push_back({stack.get_id(), stack.get_quantity()});
+            }
+
+            /*
+             * ONE STACK PER ITEM ID, guaranteed from here on.
+             *
+             * The client emits one stack per item OBJECT, so two identical vests have always
+             * arrived as two stacks of 1. That was not a harmless under-report. Economy::Held and
+             * FindStack answer with the FIRST match, and RemoveItem erases a stack when it empties,
+             * which REVEALS the next one of the same id - so the visible holding was restored after
+             * every spend. Ten stacks of one pistol funded ten honest, fully-validated trades while
+             * the server reported a holding of 1 before each of them, and the recipient ended with
+             * ten. Proven through the real ApplyTrade in tools/tests/authority_test.cpp.
+             *
+             * Collapsing here rather than in the read primitives is deliberate: with one stack per
+             * id, first-match and summing give the same answer, so nothing downstream had to
+             * change and the primitives keep the narrowness they were written for. It also fixes
+             * the client half for free - MpInventory.ServerWants first-matches too, and over a
+             * single merged stack that is simply correct.
+             */
+            if (const auto collapsed = Economy::NormaliseInventory(character); collapsed > 0)
+            {
+                // info, not warn: this is the EXPECTED shape of a client save, not a red flag.
+                // Somebody carrying two of the same grenade trips it legitimately, every save.
+                spdlog::info("[ECONOMY] merged {} duplicate stack(s) on save for character {}",
+                             collapsed, character.CharacterId);
+            }
         }
 
         /*

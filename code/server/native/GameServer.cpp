@@ -764,8 +764,25 @@ void GameServer::OnDisconnection(ConnectionId aConnectionId, EDisconnectReason a
             {
                 m_players.Remember(pPlayerComponent->DiscordId, pPlayerComponent->Username,
                                    pMovement->Position, pMovement->Rotation.z);
-                m_players.Flush();
             }
+
+            /*
+             * THE FLUSH IS UNCONDITIONAL, and the Remember above is not.
+             *
+             * It used to sit INSIDE that branch, which made the whole save conditional on
+             * the player having a puppet with a position to read - so a disconnect from the
+             * selector, from a death, or from the window before the puppet attaches wrote
+             * nothing at all. The thirty-second autosave's own comment promises "a player
+             * crashing loses nothing at all, because their disconnect saves immediately",
+             * and for a puppet-less disconnect that promise was simply false: whatever the
+             * last tick left dirty - a position, or a record a previous flush could not
+             * write because it conflicted or the disk refused it - waited for the next tick
+             * on a server this player had just left, or for shutdown.
+             *
+             * Free to call: Flush returns immediately when nothing is dirty, so the common
+             * case where the mutators have already written through costs one bool test.
+             */
+            m_players.Flush();
 
             auto* pLevel = GetWorld()->get_mut<Level>();
 

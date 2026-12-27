@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 #include <random>
+#include <cstddef>   // size_t, for WouldWipeStoredInventory - the other <c...> headers
+                     // happen to supply it today, which is not a thing to rely on
 #include <cstring>
 #include <cctype>
 #include <cstdio>
@@ -164,6 +166,49 @@ struct CharacterRecord
             return false;
 
         return apExisting->IsMale != aIncomingIsMale;
+    }
+
+    /*
+     * Would an incoming save EMPTY the pockets of a character the server knows owns things?
+     *
+     * The possession half of a save used to be gated on one combined test - "the client
+     * sent an inventory OR a balance" - and inside that branch the stored inventory was
+     * cleared unconditionally before being rebuilt from the message. So a save reporting
+     * MONEY and NO STACKS passed the gate on the strength of the money and then wiped the
+     * items, which is the one outcome the hard rule forbids: what a player picks up must
+     * never vanish. The gate's own comment described exactly that case ("one saving before
+     * it has read the player's inventory") and did not cover it, because the client that
+     * has not read the inventory yet is the same client that is still reporting the
+     * starter kit's 20,000 eddies.
+     *
+     * ZERO STACKS IS NOT A PLAUSIBLE CAPTURE of a live character, and that asymmetry is
+     * what makes this safe to refuse rather than merely suspicious. Cyberware is ordinary
+     * tagged items and so are clothes, so the same GetItemList call that produced the
+     * balance produces those too - a living player is never holding nothing. Refusing is
+     * also the conservative direction twice over: it keeps the SERVER's own record, so it
+     * cannot invent an item, and it costs at worst one stale save for a character who
+     * genuinely emptied out, which the next honest capture corrects.
+     *
+     * A character with nothing stored has nothing to protect, so it is not refused there -
+     * otherwise a legitimately empty record could never be written at all.
+     *
+     * Static and pointer-taking for the same reason as WouldFlipEstablishedBody: the
+     * caller holds a lookup result that may be null, and the guard is then testable
+     * without a world, a store or a connection.
+     */
+    [[nodiscard]] static bool WouldWipeStoredInventory(const CharacterRecord* apExisting,
+                                                       const size_t aReportedStacks,
+                                                       const int64_t aReportedMoney) noexcept
+    {
+        if (!apExisting || apExisting->Inventory.empty())
+            return false;   // nothing stored to lose
+
+        if (aReportedStacks > 0)
+            return false;   // the client reported possessions; it is entitled to replace them
+
+        // No stacks, but the save still got through the gate - which can only be because it
+        // declared money. That is the partial capture.
+        return aReportedMoney > 0;
     }
 
     // Progression. Applied on load rather than trusted from the client.
