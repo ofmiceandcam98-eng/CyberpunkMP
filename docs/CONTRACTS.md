@@ -56,6 +56,13 @@ struct ItemStack { uint64_t Id{0}; uint32_t Quantity{1}; };
 - **One stack per `Id` is now GUARANTEED** server-side (`Economy::NormaliseInventory`, called on load at
   `PlayerStore.h:256` and on save at `ChatSystem.cpp:638`). A UI may rely on that: `Held(id)` is the true total. It was not true before
   2026-12-27, and the gap was an item-duplication exploit.
+- **A save can have its inventory half REFUSED while its money half is applied**
+  (`CharacterRecord::WouldWipeStoredInventory`, added 2026-12-27). A save that reports a
+  balance and **zero stacks**, for a character the server knows owns some, is treated as a
+  failed inventory read: the stored items are kept. So **a UI must never assume its last save
+  was applied in full** — redraw from the server's snapshot, not from what it sent. This is
+  also why zero stacks is not a state a client should report casually: a live character always
+  holds cyberware and clothes, which are ordinary items.
 
 ---
 

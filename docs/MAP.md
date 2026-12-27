@@ -324,12 +324,60 @@ manifest/modlist sections below - those are as of 2026-08-26 still.
   backup or admin tooling must target the directory. `CommitEconomyMigration`'s guarantee
   deliberately weakened from atomic-across-population to idempotent/resumable; a population
   BLOCKED by validation is still refused before a byte is written.
-- **Verified**: 29 C++ suites pass, 0 failures, 0 warnings at /W4. Redscript compiles against the
+- **A save reporting MONEY and ZERO STACKS used to empty the pockets** (fixed 2026-12-27).
+  Inventory and money shared ONE gate in `HandleSaveCharacterRequest` — "the client sent an
+  inventory OR a balance" — and the body then cleared `character.Inventory` unconditionally
+  before rebuilding it. So the money held the gate open while the empty list did the damage,
+  which is the hard rule broken by a read that half worked. Proficiencies, attributes and
+  perks each have their OWN absence guard; this pair was the only one sharing. The guard is
+  **`CharacterRecord::WouldWipeStoredInventory`**, beside `WouldFlipEstablishedBody` and for
+  the same reason — a pure static the handler calls, testable without a world. **Zero stacks
+  is not a plausible capture**: cyberware is ordinary tagged items and so are clothes, so the
+  `GetItemList` call that produced the balance produced those too. Refusing keeps the
+  SERVER's record, so it cannot invent an item. A record with nothing stored is NOT refused,
+  or a legitimately empty inventory could never be written.
+- **The disconnect save's flush is now unconditional** (fixed 2026-12-27). `m_players.Flush()`
+  sat inside the branch that reads the puppet's position, so a disconnect from the selector,
+  from a death, or before the puppet attached wrote **nothing** — while the thirty-second
+  autosave's own comment promised "a player crashing loses nothing at all, because their
+  disconnect saves immediately". The `Remember` stays conditional; the flush does not, and
+  costs one bool test when nothing is dirty.
+- **Every `CharacterRecord` mutation path reaches disk.** Audited 2026-12-27: `FindMutable`
+  and `FindCharacterMutable` are public but have **no caller outside `PlayerStore.h`**, no
+  `const_cast` touches the store, nothing outside it reaches `m_records`, and every
+  record-copy in `ChatSystem`/`Level` is written back through `SaveCharacter`. `Remember` is
+  the single deliberate non-flushing mutator — it is in the movement path — and all three of
+  its callers flush immediately after.
+- **`RecordFiles.h` used `std::sort` with no `<algorithm>`** (fixed 2026-12-27). MSVC supplies
+  it transitively through `<filesystem>`, GCC does not, and a failed container build does not
+  roll back — the previous image keeps answering on the old protocol. Found by
+  `CheckIncludes.ps1`, in the file that decides whether a record is read at all.
+- **Verified**: 30 C++ suites pass, 0 failures, 0 warnings at /W4. Redscript compiles against the
   installed game with 19 errors, **none of them ours** - 15 `DUP_FN_ANN` inside the INSTALLED
   third-party `Codeware.Global.reds` and 4 `UNRESOLVED_IMPORT` cascading from it.
 - **`persistence_safety_test.cpp` was falsified before being trusted.** It passed first run, so
   shard precedence was deliberately inverted and it was re-run: 9 of 19 checks failed. Do that
   to any suite that goes green on its first run.
+- **`reconnect_integrity_test.cpp` is the FIELD-BY-FIELD round trip** (added 2026-12-27), the
+  case where the character IS found and something on it is not. `persistence_safety_test`
+  proves the RECORD survives, with money and a position; this proves the CHARACTER does —
+  money, three distinct stacks and their quantities, proficiencies, attributes, perks,
+  **`Worn`**, level, unspent points, name, `NameChosen`, appearance, body type, the fire-once
+  flags, lifepath, contacts, blocks, quest grants, position and facing, all read back through
+  a FRESH store. Plus: a second reconnect proving the load path repairs nothing on every pass,
+  the refusal guard's cases, a flush that cannot complete (previous record left
+  **byte-identical**, store still dirty, held-back change landing on the retry), and a
+  source-level check that the handler still CALLS the guard. 44 checks. **Falsified**: Worn
+  dropped from the macro → 4 FAIL; the guard forced to permit → caught; `m_dirty` cleared on
+  failure → 2 FAIL; the never-read conflict refusal removed → caught; the guard call removed
+  → 2 FAIL. Matching the guard by NAME kept passing after the call was deleted, because the
+  name is also in the comment above it — it matches the assignment instead.
+- **`tools/Verify.ps1` does not build the server**, which is how an uncompilable server change
+  would reach a ship. Worse, `xmake build Server.Native` run from inside a **git worktree**
+  resolves its project root to the MAIN checkout and rebuilds THAT, reporting "build ok" about
+  sources the worktree does not contain — caught 2026-12-27 by the obj paths. `-P <worktree>`
+  targets the right tree and then dies in the C# SDK step. Compile a changed server TU by hand
+  with the include set lifted out of the build log until this is fixed.
 - **Still true and still blocking: nothing here is runtime-tested.** No two-client session has
   ever run. Every claim above is "it compiles and the tests pass".
 ### Landed 2026-09-04 (Cam stream) — the "advertised but never built" class
@@ -449,6 +497,12 @@ manifest/modlist sections below - those are as of 2026-08-26 still.
     forever, permanently blocking trade and pay; above-1e9 is the trivial exploit needing no
     race at all. Deliberately far above any real player — refusing what *cannot* happen, not
     policing what might.
+  - **Fixed the impossible half of the INVENTORY too (2026-12-27):** a save reporting money
+    and ZERO STACKS for a character the server knows owns some is refused and the stored
+    items kept (`CharacterRecord::WouldWipeStoredInventory`). Same shape of reasoning as the
+    balance ceiling — zero stacks for a live character cannot happen, because cyberware and
+    clothes are ordinary items in the same `GetItemList` read that produced the balance. The
+    standing decision above is untouched: a PLAUSIBLE declared inventory is still accepted.
   - Everything else in trade (reservations, overflow, availability) is sound and is
     downstream of this: it protects the transfer, not the declaration.
 
