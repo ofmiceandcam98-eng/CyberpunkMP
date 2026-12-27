@@ -2742,6 +2742,21 @@ void NetworkWorldSystem::HandleCombatState(const PacketEvent<server::NotifyComba
                  aMessage.get_life_state());
 }
 
+void NetworkWorldSystem::HandleWeaponState(const PacketEvent<server::NotifyWeaponState>& aMessage)
+{
+    // No id check, unlike every other combat handler. Tag 28 is sent with
+    // GServer->Send(connection, ...) to ONE player - the one whose shot or reload was
+    // refused - so arriving at all is what makes it ours. Tag 27 is the broadcast; this is
+    // not, and testing it against GetRemotePlayerId would have discarded every correction,
+    // because the message carries a WEAPON id and never a player id.
+    m_correctedWeaponId = aMessage.get_weapon_id();
+    m_correctedReserveAmmo = static_cast<int32_t>(aMessage.get_reserve_ammo());
+    m_correctedMagazine = static_cast<int32_t>(aMessage.get_magazine_ammo());
+
+    spdlog::info("[Weapon] server corrected our ammo on weapon {} - magazine {}, reserve {}",
+                 aMessage.get_weapon_id(), aMessage.get_magazine_ammo(), aMessage.get_reserve_ammo());
+}
+
 void NetworkWorldSystem::SendQuickhackUpload(uint64_t aTargetServerId, uint32_t aState, uint64_t aQuickhackId,
                                              float aDuration)
 {
@@ -2814,6 +2829,17 @@ float NetworkWorldSystem::ConsumeIncomingHealth()
     m_incomingHealth = -1.f;
 
     return health;
+}
+
+int32_t NetworkWorldSystem::ConsumeCorrectedMagazine()
+{
+    const auto magazine = m_correctedMagazine;
+    m_correctedMagazine = -1;
+
+    // The weapon id and reserve are deliberately NOT cleared with it. Script reads all
+    // three in one poll and the magazine is what says whether a correction is waiting, so
+    // clearing the other two here would empty them before the caller could read them.
+    return magazine;
 }
 
 uint64_t NetworkWorldSystem::ConsumeIncomingStatusEffect()
@@ -4190,6 +4216,7 @@ void NetworkWorldSystem::OnInitialize(const RED4ext::JobHandle& aJob)
     pNetworkService->RegisterHandler<&NetworkWorldSystem::HandleStatusEffect>(this);
     pNetworkService->RegisterHandler<&NetworkWorldSystem::HandleDamageResult>(this);
     pNetworkService->RegisterHandler<&NetworkWorldSystem::HandleCombatState>(this);
+    pNetworkService->RegisterHandler<&NetworkWorldSystem::HandleWeaponState>(this);
     pNetworkService->RegisterHandler<&NetworkWorldSystem::HandleQuickhackUpload>(this);
     pNetworkService->RegisterHandler<&NetworkWorldSystem::HandleVehicleControlAssigned>(this);
     pNetworkService->RegisterHandler<&NetworkWorldSystem::HandleCharacterList>(this);

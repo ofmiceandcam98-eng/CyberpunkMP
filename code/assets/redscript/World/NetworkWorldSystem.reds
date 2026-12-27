@@ -310,6 +310,14 @@ public native class NetworkWorldSystem extends IGameSystem {
     // The health the server says we should be on, or -1 when nothing new. Absolute, never
     // a delta - see MpApplyServerHealth.
     public native func ConsumeIncomingHealth() -> Float;
+
+    // The magazine count the server says this weapon is REALLY on, or -1 when it has not
+    // corrected us. Poll it beside CorrectedWeaponId and check that id against the weapon
+    // actually in hand - a correction that crossed a weapon switch must be dropped, not
+    // written onto whatever is held now.
+    public native func ConsumeCorrectedMagazine() -> Int32;
+    public native func CorrectedWeaponId() -> Uint64;
+    public native func CorrectedReserveAmmo() -> Int32;
     public native func IsDowned() -> Bool;
 
     // Quickhack upload visibility - see Combat.reds. State is read separately because

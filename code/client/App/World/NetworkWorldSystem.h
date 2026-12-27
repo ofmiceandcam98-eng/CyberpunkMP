@@ -435,6 +435,23 @@ struct NetworkWorldSystem : RED4ext::IGameSystem, Core::HookingAgent, flecs::wor
     // Whether the server has us down. Script reads it to stop treating us as upright.
     bool IsDowned() const { return m_downed; }
 
+    // The magazine count the server says OUR weapon is really on, or -1 when it has not
+    // corrected us. Tag 28 (NotifyWeaponState) is sent ONLY to the one player being
+    // corrected - a refused shot or a refused reload - so unlike tag 27 it is never a
+    // broadcast and never about somebody else's gun.
+    //
+    // An absolute count, for the same reason the health correction is absolute: the client
+    // has been predicting locally, and the whole point of the message is to replace what it
+    // predicted with what the authority actually holds.
+    int32_t ConsumeCorrectedMagazine();
+
+    // The weapon the last correction was ABOUT, and the reserve that came with it. Valid
+    // only alongside a non-negative ConsumeCorrectedMagazine, and script MUST check the id
+    // against the weapon actually in hand before applying anything: a correction crossing a
+    // weapon switch would otherwise write one gun's ammo onto another.
+    uint64_t CorrectedWeaponId() const { return m_correctedWeaponId; }
+    int32_t CorrectedReserveAmmo() const { return m_correctedReserveAmmo; }
+
     // Whether --hackable-puppets was passed. See Hackable.reds.
     bool HackablePuppetsEnabled() const;
 
@@ -514,6 +531,9 @@ protected:
 
     // Health and life state changing without a hit - a spawn, a revive, a correction.
     void HandleCombatState(const PacketEvent<server::NotifyCombatState>& aMessage);
+
+    // The server correcting OUR ammo after refusing something the client already predicted.
+    void HandleWeaponState(const PacketEvent<server::NotifyWeaponState>& aMessage);
 
     // Somebody is being quickhacked. Rendered with the game's own BeingHacked state.
     void HandleQuickhackUpload(const PacketEvent<server::NotifyQuickhackUpload>& aMessage);
@@ -891,6 +911,13 @@ private:
     float m_incomingHealth{-1.f};
     bool m_downed{false};
 
+    // The last ammo correction the server sent US. -1 means nothing new since script
+    // looked; the weapon id is kept so script can refuse a correction that arrived after a
+    // switch rather than apply it to the wrong gun.
+    int32_t m_correctedMagazine{-1};
+    int32_t m_correctedReserveAmmo{-1};
+    uint64_t m_correctedWeaponId{0};
+
     // Between telling the server we left and its answer to the next spawn, the id we hold
     // names an entity that no longer exists - so nothing may be streamed for it.
     bool m_leftWorld{false};
@@ -1060,6 +1087,9 @@ RTTI_DEFINE_CLASS(NetworkWorldSystem, {
     RTTI_METHOD(ConsumeIncomingStatusEffect);
     RTTI_METHOD(ConsumeIncomingHealth);
     RTTI_METHOD(IsDowned);
+    RTTI_METHOD(ConsumeCorrectedMagazine);
+    RTTI_METHOD(CorrectedWeaponId);
+    RTTI_METHOD(CorrectedReserveAmmo);
     RTTI_METHOD(SendQuickhackUpload);
     RTTI_METHOD(ConsumeIncomingUploadTarget);
     RTTI_METHOD(GetIncomingUploadState);
