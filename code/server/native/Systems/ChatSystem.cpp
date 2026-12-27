@@ -619,6 +619,8 @@ void ChatSystem::HandleSaveCharacterRequest(const PacketEvent<client::SaveCharac
         const bool keepStoredItems = CharacterRecord::WouldWipeStoredInventory(
             pExisting, aMessage.get_inventory().size(), aMessage.get_money());
 
+        // pExisting is non-null whenever this is true - the guard answers false for a
+        // character that does not exist yet - so the log and the audit row below can read it.
         if (keepStoredItems)
         {
             // character.Inventory already holds the stored items - the record was copied
@@ -636,7 +638,6 @@ void ChatSystem::HandleSaveCharacterRequest(const PacketEvent<client::SaveCharac
                                           {{"stored_stacks", pExisting->Inventory.size()},
                                            {"claimed_money", aMessage.get_money()}});
         }
-
         else
         {
             character.Inventory.clear();
