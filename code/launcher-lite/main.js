@@ -4133,10 +4133,28 @@ async function launchGame () {
     launcherLog(`game version: installed ${version.have}, supported ${version.want} (enforce: ${version.enforce})`)
 
     if (version.enforce === 'block') {
+      // WHAT THIS MESSAGE MAY PROMISE, and what it used to promise falsely.
+      //
+      // It said "this block lifts automatically once the mod is rebuilt for the new patch;
+      // nothing to reinstall". Both halves were wrong, and read together they told a player
+      // to sit and wait for something that was never going to happen on its own.
+      //
+      // The block is driven ENTIRELY by the CACHED MANIFEST - gameVersionVerdict compares the
+      // exe's product version against manifest.game.supportedVersion with ===, an exact string
+      // match. Rebuilding the mod does not touch that field, so a rebuild lifts NOTHING; what
+      // lifts it is publishing a manifest that declares the new version. And "nothing to
+      // reinstall" was wrong in the other direction: a build that actually supports the patch
+      // does have to reach the player. The launcher installs it on Update, which is the true
+      // part worth keeping - they do not have to go and find anything.
+      //
+      // So: say there is nothing to do, say where the fix arrives, and promise no timing. A
+      // player who has been told the block clears itself and then watches it not clear is
+      // worse off than one who was told plainly to wait for a build.
       throw new Error(`Cyberpunk 2077 updated to ${version.have}. Night City Online supports ${version.want}, ` +
                       'and the mod will not load on this version - the game would start with no CONNECT ' +
-                      'entry, or fail with script errors. This block lifts automatically once the mod is ' +
-                      'rebuilt for the new patch; nothing to reinstall.')
+                      'entry, or fail with script errors. There is nothing to fix on your end and nothing ' +
+                      'to reinstall: the mod has to be rebuilt for this patch first. When that build is ' +
+                      'out, this launcher will offer it on Update and the block clears itself then.')
     }
 
     // "warn" is the default and it does not stop anybody - but it must be IMPOSSIBLE to miss,
