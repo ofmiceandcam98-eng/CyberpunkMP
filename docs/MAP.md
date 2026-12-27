@@ -2726,6 +2726,53 @@ on-disk save format for every character and is filed on the Atlas as its own dec
   says so in its banner. Section 1 asserts this FIX (21 checks); section 2 is still a DEFECT
   WITNESS for the whole-file-flush hole, where a green run means the hole is still open.
 
+### DEEP DIVE: OWNING A PORT IS NOT INSTALLING ONE (2026-12-26)
+
+`code/server/native/DeepDive.h`, 41 checks in `tools/tests/deepdive_test.cpp`, clean at /W4.
+
+- **The rule** (Cam, 2026-12-26): a character may use a Deep Dive chair only with a Deep Dive
+  Port **installed as cyberware**. Owning the item is not installation.
+- **Enforced by the type signature, not by a check somebody has to remember.** Every function
+  reads a `Cyberware::Loadout` - what is bolted into a person. There is no parameter anywhere
+  in the header through which an inventory or a merely-owned item id could be passed, so the
+  mistake cannot be made by writing the call wrongly. It can only be made by installing the
+  Port, which is the intended way.
+- **ONE entitlement function, asked at all three stages** - seat entry, route commit, and every
+  active-session recheck. This is the most important decision in the file: three separately
+  written checks drift within a month, and the gap between them is exactly where "installed
+  when I sat down, removed before I committed" lives.
+- **A lease carries a monotonic revision**, which is what makes a stale commit detectable. A
+  client that sat down, dropped, and came back holding the old number cannot commit into a
+  lease that has since been released and reopened.
+- **Reconnect does NOT resume.** There is deliberately no resume path: coming back opens a NEW
+  lease and re-runs eligibility from scratch. Resuming would mean trusting that nothing about
+  the character changed while they were away, and the thing most likely to have changed is
+  precisely what this layer checks. `Release` is idempotent, because disconnect, timeout sweep
+  and a deliberate jack-out can all arrive for the same lease.
+- **A swapped-in Port that is itself perfectly valid is still refused.** The lease records what
+  was fitted when the dive was authorised, so commit and recheck compare against the LEASE
+  rather than merely re-validating. Tested both ways round.
+- **Occupancy is answered before entitlement**, so somebody who cannot dive at all is told the
+  chair is taken rather than handed a shopping list for a seat somebody else is in.
+- **An unconfigured compatibility list REFUSES.** A Port with no declared compatible OS carries
+  nothing; it does not carry everything. Defaulting an unconfigured relationship to "allowed"
+  is how a gate becomes decorative. Compatibility lives on the Port, because a relationship
+  stored on one side only is what drifts.
+- **ACCESS POINTS ARE NOT DEEP DIVES**, and that is written as its own function
+  (`AccessPointEligibility`) with its own refusals - a deck and a point in range, no chair and
+  no Port. It is separate specifically so nobody later "unifies" the two paths and quietly
+  requires a Port of every street netrunner, which is backwards.
+- **Refusal strings are the player-facing words** ("Deep Dive Port not installed",
+  "Incompatible OS", "Chair occupied"), asserted verbatim in the test. A refusal translated at
+  the UI boundary becomes two strings that drift; one nobody can read becomes a support ticket.
+- **The catalogue ships EMPTY** and is operator data; a server with none refuses with
+  NoPortInCatalogue rather than accepting whatever implant happens to be fitted. The seat
+  registry is deliberately NOT serialised - a lease restored from disk would claim a chair for
+  somebody connected to nothing, so every chair is empty on restart.
+- **This layer judges; it does not unwind.** `RecheckSession` returns the reason a session may
+  no longer continue and the caller performs the teardown, so the decision and the teardown
+  are testable apart. **Not wired to a chair fixture, a route, or any client message yet.**
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |
