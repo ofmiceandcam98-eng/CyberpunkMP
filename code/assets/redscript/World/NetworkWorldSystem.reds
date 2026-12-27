@@ -1,6 +1,9 @@
 module CyberpunkMP.World
 
-import Codeware.*
+// import Codeware.* -- REMOVED 2026-12-27: module Codeware is EMPTY (Codeware.reds is
+// two lines, just "module Codeware"), so this resolved to nothing. REDscript 1.0 calls that
+// UNRESOLVED_IMPORT where 0.5 tolerated it. What we actually use from Codeware are the native
+// engine declarations in Codeware.Global.reds, which carry NO module and need no import.
 import CyberpunkMP.*
 
 /**

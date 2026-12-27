@@ -245,7 +245,14 @@ if ($Full) { $out | ForEach-Object { Write-Host $_ } }
 # -PassThru reports a stale ExitCode, and a check that reports FAIL on a clean compile
 # gets ignored within a day - which is the same as not having one.
 $text = ($out -join "`n")
-$failed = $blocked -or ($text -match '\[ERROR') -or ($text -notmatch 'Compilation complete')
+# TWO success strings, because the compiler changed its wording and this check did not.
+# REDscript 0.5 ends with 'Compilation complete'; REDscript 1.0 ends with 'Compilation
+# successful'. Against 1.0 the old single-string test reported FAIL on a compile that had
+# just printed '0 errors' - measured 2026-12-27, when our scripts first compiled clean and
+# this gate called it a failure, while printing its own fix line in the output. A gate that
+# fails a green build is worse than no gate: it is the one result nobody believes twice.
+$succeeded = ($text -match 'Compilation complete') -or ($text -match 'Compilation successful')
+$failed = $blocked -or ($text -match '\[ERROR') -or (-not $succeeded)
 
 if ($failed) {
     $elapsed = [int]((Get-Date) - $started).TotalSeconds
@@ -372,7 +379,7 @@ if ($stalled) {
     if ($stalled) { exit 1 }
 
     # Neither a timeout, an error, nor a stall - so scc exited without ever saying it finished.
-    Write-Host "FAIL  scc exited after ${elapsed}s without reporting 'Compilation complete'" -ForegroundColor Red
+    Write-Host "FAIL  scc exited after ${elapsed}s without reporting success" -ForegroundColor Red
     Write-Host "      what   no verdict either way, and no error to read - scc stopped early, which usually" -ForegroundColor DarkYellow
     Write-Host "             means a bad path, an unreadable cache, or that it crashed" -ForegroundColor DarkYellow
     Write-Host "      where  full scc output: $stdout ; paths it was given: $pathsFile" -ForegroundColor DarkYellow
