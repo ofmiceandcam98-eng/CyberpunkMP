@@ -672,6 +672,70 @@ if (-not $SkipTests) {
 }
 
 # ---------------------------------------------------------------------------
+Head "selftests nobody listed"
+
+# RE-DERIVED ON INTEGRATION (2026-12-27), and the gap was BIGGER than when this was first
+# written - which is the whole argument for discovery over a list.
+#
+# The sections above gate selftests BY NAME, and that list is maintained by hand. At the time
+# of writing there are 20 selftest files in the tree and 10 of them are named up there, so
+# EIGHT JS suites run in no gate at all: redact, frameworkversions, installhealth, peversion,
+# red4extlog, rollback, scriptcompile and address-sweep. Every one of them was written to
+# protect something, and none of them would have been noticed going red.
+#
+# So this section finds them instead of listing them. Anything already gated by name above is
+# skipped rather than run twice - the names stay authoritative where they exist, because they
+# carry knowledge a glob does not (which tests need node_modules, which need a cwd).
+#
+# .selftest.sh is deliberately NOT picked up: those are bash and run on the server, not here.
+
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Write-Host "  !!    node is not on PATH - discovered selftests SKIPPED" -ForegroundColor Yellow
+}
+else {
+    $gatedByName = @(
+        "require.selftest.mjs", "undeclared.selftest.mjs", "session.selftest.mjs",
+        "testbuild.selftest.mjs", "menupaths.selftest.mjs", "manifest.selftest.mjs",
+        "prereq.selftest.mjs", "renderer.selftest.mjs", "selftest.cjs", "regate.selftest.cjs"
+    )
+
+    $discovered = @(
+        Get-ChildItem (Join-Path $Repo "code"), (Join-Path $Repo "tools") -Recurse `
+            -Include "*.selftest.mjs", "*.selftest.cjs", "selftest.mjs", "selftest.cjs" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notlike "*\node_modules\*" } |
+            Where-Object { $gatedByName -notcontains $_.Name } |
+            Sort-Object FullName
+    )
+
+    if ($discovered.Count -eq 0) {
+        Write-Host "  ..    every selftest in the tree is already gated by name" -ForegroundColor DarkGray
+    }
+
+    foreach ($t in $discovered) {
+        $name = $t.Name
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+
+        # Run from the file's own directory. Several of these read fixtures beside themselves,
+        # and a selftest that passes from one cwd and fails from another is worse than no gate.
+        Push-Location $t.Directory.FullName
+        $r = & node $t.FullName 2>&1
+        $code = $LASTEXITCODE
+        Pop-Location
+
+        $ErrorActionPreference = $savedPreference
+
+        if ($code -ne 0) {
+            Fail -Summary "$name is failing" `
+                 -What "a rule something in the repo relies on is no longer true, and nothing else was checking it" `
+                 -Where (($r | Select-Object -Last 8 | ForEach-Object { "$_".Trim() }) -join ' ;; ') `
+                 -Fix "run it for the full output, from $($t.Directory.FullName): node $name"
+        }
+        else { Pass $name }
+    }
+}
+
+# ---------------------------------------------------------------------------
 Write-Host ""
 if ($problems) {
     Write-Host "$($problems.Count) problem(s):" -ForegroundColor Red
