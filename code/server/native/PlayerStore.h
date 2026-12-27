@@ -141,6 +141,17 @@ struct PlayerStore
             // have been taken by the replacement.
             int assigned = 0;
 
+            // Duplicate stacks are collapsed HERE, on load, for the same reason ids are
+            // assigned here rather than on the next save: a character is only saved when
+            // something about it changes, so a record already carrying duplicates would stay
+            // exploitable for as long as its owner was happy with it. Since every one of ten
+            // stacks of a pistol funds its own fully-validated trade (see
+            // Economy::NormaliseInventory), "fixed on next save" would have left the hole open
+            // for exactly the established characters that have the most in them.
+            //
+            // Retired characters are included, as above - they can still be restored.
+            uint32_t collapsed = 0;
+
             for (auto& record : m_records)
             {
                 for (auto* list : {&record.Characters, &record.RetiredCharacters})
@@ -152,19 +163,37 @@ struct PlayerStore
                             character.CharacterId = GenerateCharacterId();
                             ++assigned;
                         }
+
+                        collapsed += Economy::NormaliseInventory(character);
                     }
                 }
             }
 
-            if (assigned > 0)
+            if (collapsed > 0)
+            {
+                // Loud, not silent. Duplicates are the normal shape the client sends, so a
+                // nonzero count on first run is EXPECTED and is not evidence anybody cheated -
+                // it is the backlog being cleared. A nonzero count on every subsequent restart
+                // would mean something is still writing them, which is worth knowing.
+                spdlog::warn("[ECONOMY] collapsed {} duplicate inventory stack(s) on load - "
+                             "one stack per item id is now guaranteed, so Held() reports the "
+                             "true holding instead of only the first stack",
+                             collapsed);
+            }
+
+            if (assigned > 0 || collapsed > 0)
             {
                 // Written straight back out. Ids generated but never persisted would be
                 // different on every restart, which is worse than not having them - an id
                 // an admin wrote down would stop working overnight.
+                // Written straight back out for the collapse too: a normalisation held only in
+                // memory would be redone on every restart, and the warning above would cry
+                // duplicate-stacks-found forever on a file that was never actually repaired.
                 m_dirty = true;
                 Flush();
 
-                spdlog::info("Gave {} existing character(s) a permanent id", assigned);
+                if (assigned > 0)
+                    spdlog::info("Gave {} existing character(s) a permanent id", assigned);
             }
         }
         catch (const std::exception& e)

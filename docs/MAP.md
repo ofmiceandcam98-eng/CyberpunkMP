@@ -2654,6 +2654,44 @@ reason that a zero-cost piece would otherwise succeed on a character who does no
 on-disk save format for every character and is filed on the Atlas as its own decision.
 
 
+### THE DUPLICATE-STACK HOLE, AND THE COMMENT THAT HID IT (closed 2026-12-26)
+
+- **One stack per item id is now GUARANTEED**, by `Economy::NormaliseInventory` called at
+  both boundaries where a record enters the server: `PlayerStore::Load` and the character
+  save handler in `ChatSystem.cpp`. The read primitives were NOT touched - with one stack per
+  id, first-match and summing give the same answer, so `FindStack` and `Held` keep the
+  narrowness they were written for.
+- **What the hole was.** `Held` answers with the FIRST matching stack, and `RemoveItem` erases
+  a stack when it empties - which REVEALS the next stack of the same id. So the visible
+  holding was restored after every spend. Ten stacks of one pistol funded ten honest,
+  fully-validated trades through the real `ApplyTrade` while the server reported a holding of
+  1 before every one of them, and the recipient ended with ten. No race, no crash, no
+  modified client beyond declaring the shape the client already declares.
+- **The sentence that cost us the years.** `EconomyMutator.h` said the under-report was *"the
+  safe direction - nobody can spend what the server cannot see"*. That is true and irrelevant:
+  nobody can spend what it cannot see, but they can spend what it CAN see repeatedly. A
+  confident wrong comment on a correct-looking primitive is worse than no comment, because it
+  answers the question a reader came to ask. It is corrected in place.
+- **Duplicates were never an attack shape - they are the NORMAL shape.** `Inventory.reds:86-103`
+  loops `for item in items` and emits one stack per item OBJECT keyed on the TweakDBID, so two
+  identical pistols have always arrived as two stacks of `{pistol, 1}`. That is why summing is
+  the correct repair and not a guess: ten stacks of one mean ten real objects. It is also why
+  the save-path log is `info` and the load-path log is `warn` - a player carrying two of the
+  same grenade trips the save path legitimately, every save.
+- **Collapsed on LOAD as well as on save**, for the same reason ids are assigned on load: a
+  character is only saved when something changes, so "fixed on next save" would have left the
+  hole open for exactly the established characters with the most in them. Retired characters
+  included. The repair is flushed, or the warning would cry duplicates forever about a file
+  that was never actually repaired.
+- **Saturates on overflow, never wraps.** A wrap would SHRINK a holding, which is the one
+  direction possessions must never move; refusing the save would let a client deny its own
+  character a save; dropping the stack would make possessions vanish. Saturation cannot mint
+  beyond what a client can already declare in a single stack, and the real exposure - that
+  inventory is client-declared at all - is the migration's problem, not this function's.
+- **`tools/tests/authority_test.cpp` now means two different things in its two halves** and
+  says so in its banner. Section 1 asserts this FIX (21 checks); section 2 is still a DEFECT
+  WITNESS for the whole-file-flush hole, where a green run means the hole is still open.
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |

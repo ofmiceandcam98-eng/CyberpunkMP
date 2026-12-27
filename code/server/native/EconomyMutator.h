@@ -164,13 +164,24 @@ inline Result Transfer(CharacterRecord& aFrom, CharacterRecord& aTo, int64_t aAm
  *
  * FIRST MATCH, matching PlayerStore::FindStack and HeldQuantity exactly.
  *
- * That is a real quirk and it is preserved rather than fixed here: nothing merges stacks on
- * the way in, so a client save CAN produce two stacks with the same id, and everything in
- * the server sees only the first. It under-reports, which is the safe direction - nobody can
- * spend what the server cannot see - but it does mean a duplicated stack is unreachable.
+ * FIRST MATCH IS NOW SAFE, BUT ONLY BECAUSE THE BOUNDARY GUARANTEES IT - corrected 2026-12-26.
  *
- * Normalising it would change what trade believes people own, which is not a change to make
- * inside a mutation primitive. Recorded as a finding instead.
+ * What stood here claimed the first-match read "under-reports, which is the safe direction -
+ * nobody can spend what the server cannot see". **That was wrong, and it was the sentence that
+ * stopped the next reader looking.** Nobody can spend what the server cannot see, but they can
+ * spend what it CAN see over and over: RemoveItem erases a stack when it empties, which
+ * REVEALS the next stack of the same id, restoring the visible holding. Ten stacks of one
+ * pistol therefore funded ten honest, fully-validated trades while Held reported 1 before
+ * every one of them. Proven end-to-end through ApplyTrade in tools/tests/authority_test.cpp.
+ *
+ * Worse, duplicate stacks were never an anomaly - they are the NORMAL shape. The client emits
+ * one stack per item object, so two identical vests have always arrived as two stacks of 1.
+ *
+ * The fix is NOT in here. These primitives stay first-match and stay narrow; what changed is
+ * that duplicates can no longer exist to be found. NormaliseInventory below collapses them,
+ * and it is called at both boundaries where a record enters the server - PlayerStore::Load and
+ * the character save handler. With one stack per id, first-match and summing are the same
+ * answer, which is why these functions did not need touching.
  */
 inline CharacterRecord::ItemStack* FindStack(CharacterRecord& aRecord, uint64_t aItemId)
 {
@@ -192,6 +203,58 @@ inline uint32_t Held(const CharacterRecord& acRecord, uint64_t aItemId)
     }
 
     return 0;
+}
+
+/**
+ * Collapse duplicate stacks so there is exactly one per item id. Returns how many were
+ * merged away, so a caller can report a number rather than guess at one.
+ *
+ * This is the whole fix for the duplication hole described above, and it lives here rather
+ * than inside FindStack/Held deliberately: a read primitive that sometimes sums and sometimes
+ * does not is harder to reason about than a boundary that guarantees the input shape. Call it
+ * where a record ENTERS the server; everything downstream then gets the narrow, predictable
+ * first-match behaviour it was written for.
+ *
+ * SATURATES on overflow rather than wrapping, refusing, or dropping. Each of the alternatives
+ * is worse in a specific way: wrapping would silently SHRINK a holding, which is the one thing
+ * possessions must never do; refusing the whole save would let a client deny its own character
+ * a save and lose everything since the last one; dropping the stack would make possessions
+ * vanish, against the standing rule that what a player picks up never disappears. Saturating
+ * cannot mint beyond what a client could already declare in a single stack today - the trust
+ * in client-declared inventory is the real exposure here, and that is the migration's job,
+ * not this function's. It is reported so it is never silent.
+ */
+inline uint32_t NormaliseInventory(CharacterRecord& aRecord)
+{
+    uint32_t collapsed = 0;
+
+    for (size_t i = 0; i < aRecord.Inventory.size(); ++i)
+    {
+        size_t j = i + 1;
+
+        while (j < aRecord.Inventory.size())
+        {
+            if (aRecord.Inventory[j].Id != aRecord.Inventory[i].Id)
+            {
+                ++j;
+                continue;
+            }
+
+            const uint64_t sum = static_cast<uint64_t>(aRecord.Inventory[i].Quantity) +
+                                 static_cast<uint64_t>(aRecord.Inventory[j].Quantity);
+
+            const uint64_t ceiling = static_cast<uint64_t>(std::numeric_limits<uint32_t>::max());
+
+            aRecord.Inventory[i].Quantity =
+                static_cast<uint32_t>(sum > ceiling ? ceiling : sum);
+
+            // Not ++j: erasing shifts the next candidate into this index.
+            aRecord.Inventory.erase(aRecord.Inventory.begin() + static_cast<std::ptrdiff_t>(j));
+            ++collapsed;
+        }
+    }
+
+    return collapsed;
 }
 
 /**
