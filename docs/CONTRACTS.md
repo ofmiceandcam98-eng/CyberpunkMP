@@ -121,7 +121,11 @@ One file per account: `players.d/<DiscordId>.json`. **`players.json` is gone**, 
 
 ## 5. Protocol — `code/protocol/`
 
-42 server→client messages, 26 client→server.
+42 messages are DECLARED in `server.proto` and 26 in `client.proto`, but only **33 and 21 are
+ROUTED** by a `oneof content` block. The difference matters: a declared-but-unrouted type is
+NESTED inside another message (an `Attribute` inside a `CharacterSummary`) and is never sent
+on its own, so it has no sender or handler of its own to look for. The routed count is the one
+to reason about.
 
 - **Changing `server.proto` or `client.proto` is a self-enforcing FLAG DAY.** Both halves ship
   together. A `common.proto` content change is a flag day by convention.
