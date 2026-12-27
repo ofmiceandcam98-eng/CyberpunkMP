@@ -1585,15 +1585,26 @@ struct PlayerStore
     }
 
     /**
-     * Persist every record, without ever leaving players.json truncated.
+     * Persist every record, one file per record, without ever leaving one truncated.
      *
-     * This used to open the live file with an ofstream, which TRUNCATES it, and then stream
-     * a freshly serialised document into it. Between those two moments the authoritative
-     * copy of every character on the server did not exist - and a crash, a power cut, a full
+     * TWO rewrites are behind this comment and the heading used to name only the first.
+     * Originally every character on the server lived in ONE players.json, opened with an
+     * ofstream - which TRUNCATES - and then streamed into. Between those two moments the
+     * authoritative copy of every character DID NOT EXIST, so a crash, a power cut, a full
      * disk or a killed container in that window left an empty or half-written file with no
-     * backup to fall back on.
+     * backup. AtomicWrite fixed that by writing a temporary and replacing, and BanList.h
+     * still uses it for exactly that reason.
      *
-     * See AtomicWrite for the replacement sequence and why its ORDER is the design.
+     * Then the one-file-per-record split (players.d/<id>.json) replaced the whole-file
+     * rewrite outright, because an atomic rewrite of one shared document still makes every
+     * character a write conflict with every other - two instances serving different players
+     * clobbered each other. So this function no longer writes players.json at all: it calls
+     * RecordFiles::Write per record, and the truncation hazard the old heading warned about
+     * is gone by construction rather than by careful ordering.
+     *
+     * Kept rather than deleted because the ORDER of AtomicWrite is still the design wherever
+     * a single document genuinely has to be replaced whole, and the next person to add one
+     * should know why it exists before reaching for an ofstream.
      *
      * SERIALISED FIRST, INTO MEMORY. A json exception now happens before anything on disk
      * has been touched, so a record that cannot be serialised costs a log line rather than
