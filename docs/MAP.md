@@ -274,12 +274,26 @@ manifest/modlist sections below - those are as of 2026-08-26 still.
   guard. The player was told at the moment it bit; the operator got one `info` line reading
   "Discord verification disabled", which does not say persistence is off. Now one loud
   start-up warning naming the field and the file.
-- **Verified**: `tools/tests/active_slot_heal_test.cpp`, 29 checks, 0 failures, /W4 clean, and
-  **falsified** — `RepointActiveSlot` was made to return false, 11 of 29 failed, the break was
-  reverted and the file confirmed byte-identical by SHA256. Ten neighbouring C++ suites still
-  pass (characterslots, persistence_safety, playerstore_migration, characterlifecycle,
-  reentry_spawn, economyfields, legacymetadata, authority, economymigration, revision).
+- **Storage order is not slot order**, and the repair walks for the minimum rather than
+  trusting position 0. `Characters` is in INSERTION order, so retiring the first-stored
+  character leaves a HIGHER slot at the front — a `front()` answer repoints at the wrong
+  character, and the warning line names the wrong character while doing it. That line is the
+  only account anybody gets of why their active slot moved.
+- **Verified**: `tools/tests/active_slot_heal_test.cpp`, 36 checks, 0 failures, /W4 clean with
+  no warnings, and **falsified twice** — `RepointActiveSlot` made to return false (11 of 29
+  failed at the time), and later `ActiveSlot = Characters.front().Slot` substituted for the
+  walk (exactly the 2 ordering assertions failed, the other 34 stayed green). Both breaks were
+  reverted and `PlayerStore.h` confirmed byte-identical by SHA256 each time. Full `Verify.ps1`
+  passes, exit 0; it discovered the new suite by itself rather than needing to be listed.
   **Still not runtime-tested** — no two-client session has ever run.
+- **A correction to the record**: commit `4589f726`'s closing note says Verify's redscript gate
+  was still failing. It was when written, and it is not now — the other stream's attribution
+  fix (`335cd42a`) landed in the base during this work's rebase, so the gate reads
+  *"our redscript compiles — 19 error(s), NONE of them ours"* and exits 0. The two missing
+  includes that same commit originally carried (`RecordFiles.h` → `<algorithm>`,
+  `EconomyMutator.h` → `<cstddef>`) were found and landed independently by the other stream in
+  `79f84be4` while this was in flight; the rebase dropped the duplicate and kept theirs. Both
+  were pre-existing on the base, not caused by this work.
 
 ### The integration branch, and the contracts other people build against (2026-12-27, Cam stream)
 
