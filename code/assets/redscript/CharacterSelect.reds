@@ -36,20 +36,20 @@ import CyberpunkMP.World.*
 // it a bit darker". Now just above the token, so it still reads as emissive without
 // blowing out. A token is where you START - it still has to be read against what is
 // actually behind it.
-public func MpCsGold() -> HDRColor = new HDRColor(1.12, 0.92, 0.13, 1.0)
-public func MpCsGoldDim() -> HDRColor = new HDRColor(0.49, 0.42, 0.11, 1.0)
+public func MpCsGold() -> HDRColor = HDRColor(1.12, 0.92, 0.13, 1.0)
+public func MpCsGoldDim() -> HDRColor = HDRColor(0.49, 0.42, 0.11, 1.0)
 // The launcher's reds (#f73932, #79221b), which is what design D was signed off in.
-public func MpCsRed() -> HDRColor = new HDRColor(0.97, 0.22, 0.20, 1.0)
-public func MpCsRedDim() -> HDRColor = new HDRColor(0.47, 0.13, 0.11, 1.0)
-public func MpCsInk() -> HDRColor = new HDRColor(0.95, 0.96, 0.97, 1.0)
-public func MpCsInkDim() -> HDRColor = new HDRColor(0.59, 0.63, 0.67, 1.0)
-public func MpCsInkFaint() -> HDRColor = new HDRColor(0.37, 0.42, 0.46, 1.0)
-public func MpCsPlate() -> HDRColor = new HDRColor(0.04, 0.03, 0.055, 1.0)
+public func MpCsRed() -> HDRColor = HDRColor(0.97, 0.22, 0.20, 1.0)
+public func MpCsRedDim() -> HDRColor = HDRColor(0.47, 0.13, 0.11, 1.0)
+public func MpCsInk() -> HDRColor = HDRColor(0.95, 0.96, 0.97, 1.0)
+public func MpCsInkDim() -> HDRColor = HDRColor(0.59, 0.63, 0.67, 1.0)
+public func MpCsInkFaint() -> HDRColor = HDRColor(0.37, 0.42, 0.46, 1.0)
+public func MpCsPlate() -> HDRColor = HDRColor(0.04, 0.03, 0.055, 1.0)
 // The plate under something gold and chosen: the selected card, a locked SELECT.
-public func MpCsGoldPlate() -> HDRColor = new HDRColor(0.09, 0.07, 0.016, 1.0)
-public func MpCsVoid() -> HDRColor = new HDRColor(0.016, 0.016, 0.031, 1.0)
+public func MpCsGoldPlate() -> HDRColor = HDRColor(0.09, 0.07, 0.016, 1.0)
+public func MpCsVoid() -> HDRColor = HDRColor(0.016, 0.016, 0.031, 1.0)
 // Anything printed ON the gold plates.
-public func MpCsOnGold() -> HDRColor = new HDRColor(0.1, 0.08, 0.0, 1.0)
+public func MpCsOnGold() -> HDRColor = HDRColor(0.1, 0.08, 0.0, 1.0)
 
 // The font the game itself uses. Borrowing it rather than shipping one is why this screen
 // reads as part of Cyberpunk instead of as an overlay sitting on top of it.
@@ -108,9 +108,9 @@ public func MpCsRect(parent: ref<inkCompoundWidget>, x: Float, y: Float, w: Floa
                      color: HDRColor, opacity: Float) -> ref<inkRectangle> {
     let r = new inkRectangle();
     r.SetAnchor(inkEAnchor.TopLeft);
-    r.SetAnchorPoint(new Vector2(0.0, 0.0));
-    r.SetMargin(new inkMargin(x, y, 0.0, 0.0));
-    r.SetSize(new Vector2(w, h));
+    r.SetAnchorPoint(Vector2(0.0, 0.0));
+    r.SetMargin(inkMargin(x, y, 0.0, 0.0));
+    r.SetSize(Vector2(w, h));
     r.SetTintColor(color);
     r.SetOpacity(opacity);
     r.Reparent(parent);
@@ -125,8 +125,8 @@ public func MpCsText(parent: ref<inkCompoundWidget>, x: Float, y: Float, text: S
                      size: Int32, style: CName, color: HDRColor) -> ref<inkText> {
     let t = new inkText();
     t.SetAnchor(inkEAnchor.TopLeft);
-    t.SetAnchorPoint(new Vector2(0.0, 0.0));
-    t.SetMargin(new inkMargin(x, y, 0.0, 0.0));
+    t.SetAnchorPoint(Vector2(0.0, 0.0));
+    t.SetMargin(inkMargin(x, y, 0.0, 0.0));
     t.SetFontFamily(MpCsFont());
     t.SetFontStyle(style);
     t.SetFontSize(size);
@@ -175,7 +175,7 @@ public func MpCsSpaced(text: String) -> String {
  */
 public func MpCsGlowText(parent: ref<inkCompoundWidget>, x: Float, y: Float, text: String,
                          size: Int32, style: CName, colour: HDRColor) -> Void {
-    MpCsText(parent, x - 3.0, y, text, size, style, new HDRColor(0.47, 0.86, 1.0, 1.0));
+    MpCsText(parent, x - 3.0, y, text, size, style, HDRColor(0.47, 0.86, 1.0, 1.0));
     MpCsText(parent, x + 3.0, y, text, size, style, MpCsRed());
     MpCsText(parent, x, y, text, size, style, colour);
 }
@@ -195,9 +195,9 @@ public func MpCsNotch(parent: ref<inkCompoundWidget>, x: Float, y: Float, size: 
                       color: HDRColor) -> Void {
     let n = new inkRectangle();
     n.SetAnchor(inkEAnchor.TopLeft);
-    n.SetAnchorPoint(new Vector2(0.5, 0.5));
-    n.SetMargin(new inkMargin(x, y, 0.0, 0.0));
-    n.SetSize(new Vector2(size, size));
+    n.SetAnchorPoint(Vector2(0.5, 0.5));
+    n.SetMargin(inkMargin(x, y, 0.0, 0.0));
+    n.SetSize(Vector2(size, size));
     n.SetTintColor(color);
     n.SetRotation(45.0);
     n.Reparent(parent);
@@ -245,7 +245,7 @@ public func MpCsTextWide(parent: ref<inkCompoundWidget>, x: Float, y: Float, tex
  */
 public func MpCsAlign(t: ref<inkText>, fractionX: Float, fractionY: Float) -> Void {
     t.SetFitToContent(true);
-    t.SetAnchorPoint(new Vector2(fractionX, fractionY));
+    t.SetAnchorPoint(Vector2(fractionX, fractionY));
 }
 
 /**
@@ -270,9 +270,9 @@ public func MpCsLine(parent: ref<inkCompoundWidget>, x1: Float, y1: Float, x2: F
     let l = new inkRectangle();
 
     l.SetAnchor(inkEAnchor.TopLeft);
-    l.SetAnchorPoint(new Vector2(0.5, 0.5));
-    l.SetMargin(new inkMargin((x1 + x2) / 2.0, (y1 + y2) / 2.0, 0.0, 0.0));
-    l.SetSize(new Vector2(SqrtF(dx * dx + dy * dy), thickness));
+    l.SetAnchorPoint(Vector2(0.5, 0.5));
+    l.SetMargin(inkMargin((x1 + x2) / 2.0, (y1 + y2) / 2.0, 0.0, 0.0));
+    l.SetSize(Vector2(SqrtF(dx * dx + dy * dy), thickness));
     l.SetTintColor(color);
     l.SetOpacity(opacity);
     l.SetRotation(Rad2Deg(AtanF(dy, dx)));
@@ -298,9 +298,9 @@ public func MpCsFan(parent: ref<inkCompoundWidget>, px: Float, py: Float, degree
     let pivot = new inkCanvas();
 
     pivot.SetAnchor(inkEAnchor.TopLeft);
-    pivot.SetAnchorPoint(new Vector2(0.0, 0.0));
-    pivot.SetMargin(new inkMargin(px, py, 0.0, 0.0));
-    pivot.SetRenderTransformPivot(new Vector2(0.0, 0.0));
+    pivot.SetAnchorPoint(Vector2(0.0, 0.0));
+    pivot.SetMargin(inkMargin(px, py, 0.0, 0.0));
+    pivot.SetRenderTransformPivot(Vector2(0.0, 0.0));
     pivot.SetRotation(degrees);
     pivot.SetInteractive(false);
     pivot.Reparent(parent);
@@ -308,8 +308,8 @@ public func MpCsFan(parent: ref<inkCompoundWidget>, px: Float, py: Float, degree
     let stage = new inkCanvas();
 
     stage.SetAnchor(inkEAnchor.TopLeft);
-    stage.SetAnchorPoint(new Vector2(0.0, 0.0));
-    stage.SetMargin(new inkMargin(-px, -py, 0.0, 0.0));
+    stage.SetAnchorPoint(Vector2(0.0, 0.0));
+    stage.SetMargin(inkMargin(-px, -py, 0.0, 0.0));
     stage.SetInteractive(false);
     stage.Reparent(pivot);
 
@@ -497,9 +497,9 @@ public func MpCsLifepathIcon(parent: ref<inkCompoundWidget>, x: Float, y: Float,
     let i = new inkImage();
 
     i.SetAnchor(inkEAnchor.TopLeft);
-    i.SetAnchorPoint(new Vector2(0.0, 0.0));
-    i.SetMargin(new inkMargin(x, y, 0.0, 0.0));
-    i.SetSize(new Vector2(w, h));
+    i.SetAnchorPoint(Vector2(0.0, 0.0));
+    i.SetMargin(inkMargin(x, y, 0.0, 0.0));
+    i.SetSize(Vector2(w, h));
     i.SetAtlasResource(r"base\\gameplay\\gui\\fullscreen\\load_game\\save_game.inkatlas");
     i.SetTexturePart(part);
     i.SetTintColor(color);
@@ -691,8 +691,8 @@ public func MpCsOpen() -> Void {
          * coordinates were authored: origin stays put, everything extends right and down.
          */
         canvas.SetAnchor(inkEAnchor.TopLeft);
-        canvas.SetAnchorPoint(new Vector2(0.0, 0.0));
-        canvas.SetMargin(new inkMargin(0.0, 0.0, 0.0, 0.0));
+        canvas.SetAnchorPoint(Vector2(0.0, 0.0));
+        canvas.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
 
         /*
          * NOT INTERACTIVE. This is the soft-lock that shipped in test.27.
@@ -742,7 +742,7 @@ public func MpCsOpen() -> Void {
         scale = rootSize.X / 1920.0;
     }
 
-    this.m_csRoot.SetScale(new Vector2(scale, scale));
+    this.m_csRoot.SetScale(Vector2(scale, scale));
 
     MpCsLog(s"root is \(rootSize.X)x\(rootSize.Y) - composition scaled by \(scale)");
 
@@ -777,9 +777,9 @@ public func MpCsOpen() -> Void {
     let backdrop = new inkImage();
     backdrop.SetName(n"mp_cs_backdrop");
     backdrop.SetAnchor(inkEAnchor.TopLeft);
-    backdrop.SetAnchorPoint(new Vector2(0.0, 0.0));
-    backdrop.SetMargin(new inkMargin(0.0, 0.0, 0.0, 0.0));
-    backdrop.SetSize(new Vector2(1920.0, 1080.0));
+    backdrop.SetAnchorPoint(Vector2(0.0, 0.0));
+    backdrop.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
+    backdrop.SetSize(Vector2(1920.0, 1080.0));
     backdrop.SetAtlasResource(r"nightcityonline\\character_select_bg.inkatlas");
     backdrop.SetTexturePart(n"whole");
     backdrop.Reparent(c);
@@ -2095,9 +2095,9 @@ public func MpCsScanRings(parent: ref<inkCanvas>) -> Void {
         let piece = new inkRectangle();
 
         piece.SetAnchor(inkEAnchor.TopLeft);
-        piece.SetAnchorPoint(new Vector2(0.5, 0.5));
-        piece.SetMargin(new inkMargin(cx, cy, 0.0, 0.0));
-        piece.SetSize(new Vector2(side, side * 1.7320508));
+        piece.SetAnchorPoint(Vector2(0.5, 0.5));
+        piece.SetMargin(inkMargin(cx, cy, 0.0, 0.0));
+        piece.SetSize(Vector2(side, side * 1.7320508));
         piece.SetTintColor(MpCsPlate());
         piece.SetRotation(Cast<Float>(turn) * 60.0);
         piece.Reparent(parent);
@@ -2159,9 +2159,9 @@ public func MpCsRing(parent: ref<inkCanvas>, cx: Float, cy: Float, radius: Float
 
         let segment = new inkRectangle();
         segment.SetAnchor(inkEAnchor.TopLeft);
-        segment.SetAnchorPoint(new Vector2(0.5, 0.5));
-        segment.SetMargin(new inkMargin(x, y, 0.0, 0.0));
-        segment.SetSize(new Vector2(length, thickness));
+        segment.SetAnchorPoint(Vector2(0.5, 0.5));
+        segment.SetMargin(inkMargin(x, y, 0.0, 0.0));
+        segment.SetSize(Vector2(length, thickness));
         segment.SetTintColor(colour);
         segment.SetOpacity(opacity);
 
@@ -2406,9 +2406,9 @@ public func MpCsAttributeIcon(parent: ref<inkCompoundWidget>, x: Float, y: Float
     let i = new inkImage();
 
     i.SetAnchor(inkEAnchor.TopLeft);
-    i.SetAnchorPoint(new Vector2(0.0, 0.0));
-    i.SetMargin(new inkMargin(x, y, 0.0, 0.0));
-    i.SetSize(new Vector2(size, size));
+    i.SetAnchorPoint(Vector2(0.0, 0.0));
+    i.SetMargin(inkMargin(x, y, 0.0, 0.0));
+    i.SetSize(Vector2(size, size));
     i.SetAtlasResource(r"base\\gameplay\\gui\\common\\icons\\attributes_icons.inkatlas");
     i.SetTexturePart(part);
     i.SetTintColor(color);
@@ -2586,7 +2586,7 @@ public func MpCsActiveSlot() -> Int32 {
 // DEVELOPER ACCOUNTS ONLY, through the slot count: developers are given four, a public account
 // one. If extra slots ever go on sale, this needs a real role check first.
 
-public func MpCsMapCyan() -> HDRColor = new HDRColor(0.235, 0.91, 0.937, 1.0)
+public func MpCsMapCyan() -> HDRColor = HDRColor(0.235, 0.91, 0.937, 1.0)
 
 public func MpCsMapChipView() -> array<Float> = [640.0, 8.0, 760.0, 40.0]
 
@@ -2758,9 +2758,9 @@ public func MpCsMapBuild(parent: ref<inkCanvas>) -> Void {
 
     layer.SetName(n"mp_cs_click_map");
     layer.SetAnchor(inkEAnchor.TopLeft);
-    layer.SetAnchorPoint(new Vector2(0.0, 0.0));
-    layer.SetMargin(new inkMargin(0.0, 0.0, 0.0, 0.0));
-    layer.SetSize(new Vector2(1920.0, 1080.0));
+    layer.SetAnchorPoint(Vector2(0.0, 0.0));
+    layer.SetMargin(inkMargin(0.0, 0.0, 0.0, 0.0));
+    layer.SetSize(Vector2(1920.0, 1080.0));
     layer.SetInteractive(false);
     layer.Reparent(parent);
 

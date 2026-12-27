@@ -732,7 +732,7 @@ public native class NetworkWorldSystem extends IGameSystem {
 
         // Same convention as DoTeleport below: radians on the wire, degrees in EulerAngles,
         // built field by field.
-        let angles = new EulerAngles();
+        let angles = EulerAngles();
         angles.Roll = 0.0;
         angles.Pitch = 0.0;
         angles.Yaw = yaw * 57.2957795;
