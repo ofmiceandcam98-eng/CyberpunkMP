@@ -1378,6 +1378,65 @@ void HookIdleController_SetAnimation(Game::Controller* apController, AnimationDa
             {
                 const auto pSystem = Red::GetGameSystem<NetworkWorldSystem>();
 
+                // This body runs DEFERRED, and nothing cancels it. ThreadService::Drain
+                // runs on every OnGameUpdate with no world-state test and nothing empties
+                // the queue on world detach, so an attach queued from the animation thread
+                // can land after the player disconnected or went back to the menu - the
+                // same transition that makes OnBeforeWorldDetach destruct the flecs systems
+                // below. Every other GetGameSystem call in this file sits inside a message
+                // handler or a system tick, where a live world is a precondition; this one
+                // has no such guarantee, which is why it gets the check and they do not.
+                if (!pSystem)
+                {
+                    spdlog::warn("[Interpolation] puppet {:x} controller attach ran with no world system - "
+                                 "the world went away between the hook and the main thread; skipped", id.hash);
+                    return;
+                }
+
+                // FORGET THE OLD CONTROLLER FIRST, before anything can return early.
+                //
+                // Getting here is positive proof that the engine installed a controller of
+                // its OWN on this puppet - the `m_type == kMulti` test above failed, which
+                // it only can when ours is no longer the one in the slot. From that instant
+                // the raw `Controller` pointer sitting in EntityComponent/SpawningComponent
+                // names an object we no longer own and that the engine is free to have
+                // destroyed, and the interpolator writes through it UNCONDITIONALLY on the
+                // non-null test alone (`aEntityComponent.Controller->SetTransform(...)`,
+                // twice in Interpolate). A stale pointer there is not a null dereference
+                // that dies loudly - it is a four-field write into freed heap, every frame,
+                // for as long as movement keeps arriving.
+                //
+                // The window is not a few frames either. Both early returns below - the
+                // puppet vanished, and the puppet has no move component right now - leave
+                // WITHOUT attaching anything, and the vehicle mount pipeline is exactly
+                // what rebuilds a puppet's components, i.e. the thing that produces "no
+                // move component right now". Before this, those two paths left the old
+                // pointer in place permanently and the interpolator kept scribbling through
+                // it for the rest of the session. That is the shape of the remote-vehicle
+                // MOUNT crash: a corrupted heap object whose vtable or function pointer is
+                // called later, which is why the faulting RIP lands on a heap address
+                // instead of in any module.
+                //
+                // Clearing costs nothing when everything is healthy: the attach below sets
+                // it again a few lines down, and a controller the engine has torn off could
+                // not move the puppet anyway. When the attach does NOT happen, the puppet
+                // now stands still and says so ("has movement but no controller") instead
+                // of corrupting memory quietly.
+                const auto forgetController = [&]
+                {
+                    const auto entityQuery = pSystem->query<const EntityComponent>();
+                    if (auto stale = entityQuery.find([id](const EntityComponent& c) { return c.Id == id; }))
+                    {
+                        stale.get_mut<EntityComponent>()->Controller = nullptr;
+                        return;
+                    }
+
+                    const auto spawnQuery = pSystem->query<const SpawningComponent>();
+                    if (auto stale = spawnQuery.find([id](const SpawningComponent& c) { return c.Id == id; }))
+                        stale.get_mut<SpawningComponent>()->Controller = nullptr;
+                };
+                forgetController();
+
                 const auto entityHandle = pSystem->GetEntity(id);
                 if (!entityHandle)
                 {

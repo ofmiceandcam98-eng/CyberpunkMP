@@ -45,7 +45,14 @@ void MultiMovementController::GetDeltaTransform(Red::Vector4& positionDelta, Red
     // vehicle REPARENTS its entity - the placement chain below can go away mid-seat.
     // These were unchecked dereferences until a driver's game died ~25s after a remote
     // puppet mounted into their moving car; a zero delta is always a safe answer.
-    if (!m_pComponent || !m_pComponent->owner || !m_pComponent->owner->placedComponent)
+    // m_pState FIRST, and it is not redundant. Attach is the only thing that builds the
+    // state machine, and Attach can bail early (missing placement chain) AFTER the engine
+    // has already installed this controller - the engine then keeps calling every slot on
+    // it. Tick, SendAnimationParameters and GetAnimationParameters all test m_pState and
+    // return; this one tested only m_pComponent, which before the header's initialiser was
+    // indeterminate on exactly that path. A null m_pState means "Attach never completed",
+    // which is the honest precondition for all of the below.
+    if (!m_pState || !m_pComponent || !m_pComponent->owner || !m_pComponent->owner->placedComponent)
     {
         if (!m_nullPlacementLogged)
         {
@@ -226,6 +233,14 @@ float MultiMovementController::Host::GetCurrentSpeed() const
 
 void MultiMovementController::Reset()
 {
+    // Unguarded until now, and it WRITES four fields through the pointer - a
+    // Clear(), two stores and a flag. On a controller that never attached (or that
+    // Detach already nulled) that was an arbitrary write, not a loud null read.
+    // Currently nothing calls this; it is guarded anyway rather than deleted,
+    // because the next caller will not read this file first.
+    if (!m_pComponent)
+        return;
+
     m_pComponent->representation.stack.Clear();
     m_pComponent->representation.activeIndex = -1;
     m_pComponent->representation.activeEntry = nullptr;

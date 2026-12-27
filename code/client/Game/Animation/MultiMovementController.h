@@ -66,10 +66,20 @@ struct MultiMovementController
     Type m_type = kMulti;
     bool m_attached = false;
     bool m_highPriotiry = false;
-    Red::move::Component* m_pComponent;
+    // m_pComponent and m_angle USED TO BE UNINITIALISED, and the engine can drive a
+    // controller that never got through Attach. `Red::Memory::New<MultiMovementController>()`
+    // runs the implicit default constructor, which leaves a raw pointer and a float
+    // INDETERMINATE - so a controller whose Attach bailed on the missing-placement-chain
+    // guard (it logs "Attach skipped" and returns BEFORE assigning m_pComponent) reaches the
+    // engine with garbage in m_pComponent. GetDeltaTransform then tests `!m_pComponent`,
+    // which a garbage value passes, and dereferences it on the ANIMATION thread.
+    // m_position and m_id need no initialiser here and never did - RED4ext's Vector4 and
+    // EntityID zero themselves in their own default constructors; they are left alone on
+    // purpose rather than restated, so this comment stays true if those types change.
+    Red::move::Component* m_pComponent = nullptr;
     Red::ent::EntityID m_id;
     Red::Vector4 m_position;
-    float m_angle;
+    float m_angle = 0.f;
     float m_speed = 0.f;
     // Sender's gamePSMLocomotionStates value, written from the main thread by
     // SetTransform and read on the animation thread by Tick. An aligned 32-bit
