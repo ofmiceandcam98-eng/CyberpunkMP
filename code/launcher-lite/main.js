@@ -42,7 +42,32 @@ import axios from 'axios'
 // deliberately Electron-free so they are testable standalone (manifest.selftest.mjs).
 // This file wires them to the network, the disk and the UI; the rules live there.
 import * as ManifestKit from './manifest.js'
-import { describeInstallConflicts } from './installhealth.js'
+import { describeInstallConflicts, installConflicts } from './installhealth.js'
+
+// The rest of "every file is present, so why is the mod not running". Each of these was
+// written, given a selftest, and then imported by NOTHING - so the diagnosis they automate
+// still needed somebody to read a log by hand. Wired here on 2026-12-27.
+//
+// They are deliberately split by WHAT THEY READ, because that is what makes a message
+// trustworthy or not:
+//
+//   installhealth       red4ext\config.ini - what the loader has been TOLD to skip. Static;
+//                       true before the game has ever run.
+//   red4extlog          the loader's own log - what it ACTUALLY did last run. Runtime; says
+//                       nothing until the game has run once.
+//   scriptcompile       redscript's log - whether the scripts compiled, and whose file broke
+//                       it. One bad .reds aborts ALL compilation, so the game starts with no
+//                       scripts and looks identical to the mod doing nothing.
+//   frameworkversions   each framework's real version, read out of its binary, against what
+//                       the manifest requires - plus the game's own version.
+//   rollback            whether a known-good copy exists to fall back on.
+//
+// peversion.js is not imported here on purpose: it is the binary reader frameworkversions
+// uses, and has no business being called directly from the UI layer.
+import { describeFrameworkVersions, describeGameVersion } from './frameworkversions.js'
+import { describePluginLoading } from './red4extlog.js'
+import { describeScriptCompile } from './scriptcompile.js'
+import { describeRollback, snapshotRoot } from './rollback.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -2029,7 +2054,54 @@ async function verifyInstall () {
     // loader has been told to skip it" is a different problem from "not installed", and
     // it is the one that produces a healthy-looking launcher over a modless game.
     problems.push(...describeInstallConflicts(gameDir))
+
+    // Now the evidence from the last run, in the order a person would actually ask.
+    //
+    // The ordering is not cosmetic. Each of these answers a different question and a later
+    // one is MEANINGLESS until the earlier one is clean: there is no point telling somebody
+    // their scripts failed to compile when the plugin that registers those scripts never
+    // loaded. Static-before-runtime, and loader-before-scripts, for that reason.
+
+    // What the loader DID, as opposed to what config.ini says it was told to do.
+    //
+    // The ignored list is passed in so this does not re-report what describeInstallConflicts
+    // just said - a plugin deliberately skipped is not "installed but never tried", and two
+    // messages for one cause is how a problem list stops being read.
+    let ignoredPlugins = []
+    try { ignoredPlugins = installConflicts(gameDir).ignoredPlugins || [] } catch { ignoredPlugins = [] }
+
+    problems.push(...describePluginLoading(gameDir, ignoredPlugins))
+
+    // Whether the scripts compiled, and whose file broke it if not. modDir is passed so a
+    // failure in OUR .reds is reported differently from a failure in somebody else's mod -
+    // on 2.51 the errors are in an installed third-party Codeware, and telling a player to
+    // reinstall NCO for that would send them round a loop that cannot end.
+    problems.push(...describeScriptCompile(gameDir, modDir))
+
+    // Versions last, because a mismatch here is the EXPLANATION for the failures above
+    // rather than another fault: a framework built for the previous patch is why the loader
+    // refused it, and the reader should meet that after the symptom, not before it.
+    const manifest = usableManifest()
+
+    if (manifest) {
+      problems.push(...describeFrameworkVersions(gameDir, manifest))
+      problems.push(...describeGameVersion(gameDir, manifest))
+    }
   }
+
+  // Whether there is anything to fall back ON, which is a different question from whether
+  // anything is wrong - and the only one of these that matters most when everything looks
+  // fine. Outside the gameDir branch because a snapshot lives in the launcher's own data
+  // directory and is readable whether or not the game can be found.
+  try {
+    problems.push(...describeRollback(snapshotRoot(app.getPath('userData')), modDir, {
+      installedVersion: installedVersionAt(modDir)
+    }))
+  } catch {
+    // A snapshot that cannot be read is not worth failing verification over: the mod may be
+    // perfectly healthy and simply have no fallback yet. Silence here is deliberate.
+  }
+
 
   // Now the version question, separately from the integrity one.
   const update = await checkForUpdates()
