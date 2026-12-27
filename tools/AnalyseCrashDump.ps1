@@ -244,6 +244,19 @@ if (-not $DumpPath) {
     Write-Output ("report : " + $newest.Name)
 }
 
+# Accept the REPORT FOLDER as well as the .dmp inside it. The folder is what the queue
+# listing, the tool's own "report :" line and every handoff note name, so passing it is the
+# obvious thing to do - and it used to fail with a bare "Access to the path ... is denied"
+# from ReadAllBytes, which reads as a permissions problem and sends you hunting for an
+# elevation that was never needed.
+if (Test-Path -LiteralPath $DumpPath -PathType Container) {
+    $inner = Join-Path $DumpPath 'Cyberpunk2077.dmp'
+    if (-not (Test-Path -LiteralPath $inner)) {
+        throw "-DumpPath '$DumpPath' is a folder with no Cyberpunk2077.dmp in it. Pass the report folder from %LOCALAPPDATA%\REDEngine\ReportQueue, or the .dmp itself."
+    }
+    $DumpPath = $inner
+}
+
 $st = Join-Path (Split-Path -Parent $DumpPath) 'stacktrace.txt'
 if (Test-Path $st) {
     Write-Output "--- stacktrace.txt (read this first) ---"
@@ -300,8 +313,15 @@ if ($nparams -ge 2) {
 $owner = $null
 foreach ($m in $mods) { if ($addr -ge $m.Base -and $addr -lt ($m.Base + $m.Size)) { $owner = $m } }
 if ($owner) {
-    $rva = $addr - $owner.Base
-    Write-Output ("  module  : {0}+0x{1:X}" -f $owner.Name, $rva)
+    # NOT $rva. PowerShell variable names are CASE-INSENSITIVE, so `$rva` here IS the
+    # `[object[]]$Rva` parameter above: assigning a scalar to a variable declared
+    # [object[]] silently wraps it in a one-element array, and every use downstream then
+    # formats as "System.Object[]" and refuses to bind to [uint64]. That is why the whole
+    # -DumpPath path printed `Cyberpunk2077.exe+0xSystem.Object[]` and died in
+    # Describe-Image while the -Rva path kept working - the collision only exists when a
+    # dump is read, and dumps land on the machine that crashed, not the dev machine.
+    $faultRva = $addr - $owner.Base
+    Write-Output ("  module  : {0}+0x{1:X}" -f $owner.Name, $faultRva)
 } else {
     Write-Output "  module  : <not inside any loaded module>"
 }
@@ -313,4 +333,4 @@ Write-Output ("  RAX=0x{0:X}  RCX=0x{1:X}  RDX=0x{2:X}  RSP=0x{3:X}" -f `
 
 if (-not $owner) { return }
 $img = switch ($owner.Name) { 'CyberpunkMP.dll' { $Dll } 'Cyberpunk2077.exe' { $GameExe } default { $null } }
-if ($img -and (Test-Path $img)) { Describe-Image $owner.Name $img $rva $owner.Stamp }
+if ($img -and (Test-Path $img)) { Describe-Image $owner.Name $img $faultRva $owner.Stamp }
