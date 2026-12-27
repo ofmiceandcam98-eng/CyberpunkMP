@@ -184,9 +184,13 @@ void AddItems(Red::Handle<Red::game::Object> & object, Red::DynArray<Red::TweakD
             continue;
         }
         
+        // Was a raw address (hash 1934369954), which patch 2.51 dropped - and because
+        // Core::RawFunc resolves on first call, that was a TerminateProcess the first time any
+        // remote player's equipment was built, with no warning anywhere earlier. Now an RTTI
+        // call that fails safe; see GetPlacementSlotHandle in Game/CharacterCustomizationSystem.h
+        // for the evidence that the accessor exists on 2.51.
         auto placementSlotHandle = Red::Handle<Red::game::data::AttachmentSlot_Record>();
-        GetPlacementSlot(item_record.instance, &placementSlotHandle, 0);
-        if (!placementSlotHandle)
+        if (!GetPlacementSlotHandle(item_record, placementSlotHandle, 0))
         {
             spdlog::warn("Placement slot not found... kinda weird");
             continue;
@@ -226,8 +230,28 @@ void AddItems(Red::Handle<Red::game::Object> & object, Red::DynArray<Red::TweakD
         // gone. TweakDB's debug name table is stripped from release builds, so both
         // returned an empty string on 2.31 - two TweakDB lookups per item per spawn to
         // print nothing.
+        // Hash 3029088864 is gone on 2.51 and nothing was found to replace it, so this is
+        // guarded: without the guard the first remote player's first garment killed the
+        // process. Skipping it drops the variant suffix from the appearance name, so the
+        // garment renders in its base variant - visibly wrong, and survivable.
         Red::CString redAppStr;
-        GetItemAppearanceName(&redAppStr, object, object, item_record, itemID);
+        if (const auto getItemAppearanceName =
+                NcoGuardedAddress::TryGet<kHash_GetItemAppearanceName, GetItemAppearanceName_t>())
+        {
+            getItemAppearanceName(&redAppStr, object, object, item_record, itemID);
+        }
+        else
+        {
+            static bool s_warned = false;
+            if (!s_warned)
+            {
+                s_warned = true;
+                spdlog::error("[Appearance] GetItemAppearanceName (hash {}) is not in this game "
+                              "build's address library - appearance variant suffixes will be "
+                              "omitted. Run tools/address-sweep/Sweep.ps1.",
+                              kHash_GetItemAppearanceName);
+            }
+        }
         spdlog::info("[Appearance] {}{}", appearance, redAppStr.c_str());
         appearance.append(redAppStr.c_str());
 
@@ -334,8 +358,24 @@ bool AppearanceSystem::ApplyAppearance(Red::Handle<Red::game::Object> object)
 
     spdlog::info("Loaded bytes: {}", bytes.size());
 
+    // Hash 2710710832 is gone on 2.51. Guarded rather than replaced: the RTTI route
+    // (CRTTISystem::Get()->GetClass("gameuiCharacterCustomizationState")->CreateInstance())
+    // has a hash that IS present, but building a correct Handle around an engine object made
+    // that way is unverified, and an unverified instantiation trades a known crash for an
+    // unknown one. The null branch below already does the right thing.
     Red::Handle<game::ui::CharacterCustomizationState> stateHandle;
-    CreateHandle_CharacterCustomizationState(&stateHandle);
+    if (const auto createHandle = NcoGuardedAddress::TryGet<kHash_CreateHandle_CharacterCustomizationState,
+                                                           CreateHandle_CharacterCustomizationState_t>())
+    {
+        createHandle(&stateHandle);
+    }
+    else
+    {
+        spdlog::error("[Appearance] CreateHandle_CharacterCustomizationState (hash {}) is not in "
+                      "this game build's address library - this remote player gets a default "
+                      "appearance. Run tools/address-sweep/Sweep.ps1.",
+                      kHash_CreateHandle_CharacterCustomizationState);
+    }
 
     if (!stateHandle.instance)
     {
