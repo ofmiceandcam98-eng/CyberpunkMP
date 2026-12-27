@@ -92,14 +92,24 @@ inline constexpr size_t kAttributeCount = static_cast<size_t>(Attribute::Count);
 
 /**
  * Short names, for logs and the audit trail. Index-matched to the enum above, and the
- * static_assert is what stops the two drifting apart when somebody appends an attribute and
+ * static_assert below is what stops the two drifting apart when somebody appends an attribute and
  * forgets this table - which is the bug that would otherwise mislabel every log line.
  */
 inline const char* Name(Attribute aAttribute)
 {
-    static constexpr const char* kNames[kAttributeCount] = {
+    // UNSIZED ON PURPOSE. Declared as kNames[kAttributeCount], an array with FEWER
+    // initialisers than its stated size is legal C++ and value-initialises the remainder to
+    // nullptr - so appending an eleventh attribute and forgetting this table would compile
+    // cleanly, return nullptr for the new one, pass the in-bounds check below, and become
+    // undefined behaviour at the first std::string built from it. Sizing the array from the
+    // initialiser list instead makes the static_assert the real check this comment always
+    // claimed it was.
+    static constexpr const char* kNames[] = {
         "INT", "REF", "DEX", "TECH", "COOL", "WILL", "LUCK", "MOVE", "BODY", "EMP"
     };
+
+    static_assert(sizeof(kNames) / sizeof(kNames[0]) == kAttributeCount,
+                  "every Attribute needs a name - append to kNames when you append to the enum");
 
     const auto index = static_cast<size_t>(aAttribute);
     return index < kAttributeCount ? kNames[index] : "?";
@@ -240,10 +250,9 @@ inline int32_t SkillLevelOf(const StatBlock& acBlock, uint32_t aSkillId)
 /**
  * Maximum hit points: 10 + 5 * ceil((BODY + WILL) / 2).
  *
- * PROVENANCE: supplied in the project brief and corroborated by a secondary community
- * source; no official page stating it was found. Treat as probable, not confirmed. It is one
- * expression in one function precisely so that confirming or correcting it is a one-line
- * change rather than an audit of every caller.
+ * CONFIRMED 2026-12-26, no longer provisional. Checked against the ten pregenerated
+ * characters in R. Talsorian's free Single Shot Pack, which print STATs and derived values
+ * together: 10/10 exact, and a floor variant is refuted by the same data.
  *
  * The ceiling division is integer arithmetic rather than std::ceil on a double: the inputs
  * are small integers, and a float round-trip introduces a rounding question where there
@@ -258,10 +267,11 @@ inline int32_t MaxHitPoints(const StatBlock& acBlock)
 }
 
 /**
- * The humanity ceiling: EMP * 10.
+ * The humanity ceiling: EMP(max) * 10.
  *
- * Same provenance caveat as MaxHitPoints - given in the brief, not confirmed against an
- * official source.
+ * CONFIRMED 2026-12-26 against the ten pregenerated characters in R. Talsorian's free
+ * Single Shot Pack, which print STATs and derived values together: 10/10 exact. The stored
+ * Empathy attribute is the MAXIMUM - see CurrentEmpathy for the half that moves.
  */
 inline int32_t MaxHumanity(const StatBlock& acBlock)
 {
@@ -278,6 +288,105 @@ inline int32_t MaxHumanity(const StatBlock& acBlock)
 inline int32_t CurrentHumanity(const StatBlock& acBlock)
 {
     return acBlock.Humanity < 0 ? MaxHumanity(acBlock) : acBlock.Humanity;
+}
+
+/**
+ * The seriously wounded threshold: ceil(maxHP / 2).
+ *
+ * CONFIRMED against the free Single Shot Pack pregens. Two of them settle the rounding on
+ * their own: 35 max HP with a threshold of 18, and 45 with 23 - floor would give 17 and 22.
+ *
+ * The TRIGGER is official text from the same document, and it is "equals or drops below",
+ * not "below": a character sitting exactly on the threshold is already wounded. That is one
+ * comparison and it is the kind that gets written the other way by reflex.
+ */
+inline int32_t SeriouslyWoundedThreshold(const StatBlock& acBlock)
+{
+    const auto maxHp = MaxHitPoints(acBlock);
+    return (maxHp + 1) / 2;
+}
+
+inline bool IsSeriouslyWounded(const StatBlock& acBlock, int32_t aCurrentHitPoints)
+{
+    return aCurrentHitPoints <= SeriouslyWoundedThreshold(acBlock);
+}
+
+/**
+ * The penalty applied to all actions while seriously wounded.
+ *
+ * OFFICIAL and free: printed on R. Talsorian's own downloadable character sheet. Expressed
+ * as the number to ADD so a caller can hand it straight to Check::Modifier without having
+ * to remember the sign - a penalty written as a positive 2 somewhere and subtracted
+ * somewhere else is how a debuff becomes a buff.
+ */
+inline constexpr int32_t kSeriouslyWoundedActionPenalty = -2;
+
+inline int32_t WoundPenalty(const StatBlock& acBlock, int32_t aCurrentHitPoints)
+{
+    return IsSeriouslyWounded(acBlock, aCurrentHitPoints) ? kSeriouslyWoundedActionPenalty : 0;
+}
+
+/**
+ * Mortally wounded: hit points below 1. Official text - below 1 HP calls for a death save.
+ *
+ * There is deliberately no third threshold. Four separate free character sheets print
+ * exactly two derived wound fields, so inventing a middle state would be adding a rule
+ * rather than implementing one.
+ */
+inline bool IsMortallyWounded(int32_t aCurrentHitPoints)
+{
+    return aCurrentHitPoints < 1;
+}
+
+/**
+ * The death save target: BODY.
+ *
+ * CONFIRMED against the pregens (a BODY 7 character prints a death save of 7, and the
+ * figure tracks BODY across the set).
+ *
+ * The VALUE is grounded; the ROLL IS NOT. Which die is thrown and in which direction is not
+ * established by any free source checked, so no resolver is offered here - a plausible
+ * guess compiled into a function is exactly how an unverified rule becomes load-bearing.
+ * This returns the target and stops.
+ */
+inline int32_t DeathSaveTarget(const StatBlock& acBlock)
+{
+    return Get(acBlock, Attribute::Body);
+}
+
+/**
+ * CURRENT empathy, which is NOT the stored attribute: floor(current humanity / 10).
+ *
+ * This is a TWO-WAY COUPLING and getting it wrong was a real bug in the first version of
+ * this file, which treated humanity as a resource that moved independently of EMP. It does
+ * not. Humanity and empathy are two readings of one quantity: losing humanity to cyberware
+ * lowers the empathy you act with, which is the entire reason the mechanic exists.
+ *
+ * CONFIRMED against the free Single Shot Pack pregens, which print both numbers:
+ * 61 current humanity with EMP 6 of 7; 44 with 4 of 6; 36 with 3 of 5. floor, 3/3.
+ *
+ * Consequences anything reading EMP must respect:
+ *   - The STORED Attribute::Empathy is the MAXIMUM. Never roll against it directly.
+ *   - Any check keyed on EMP uses THIS. Resolve() does; see CurrentAttribute.
+ *   - Chrome therefore makes a character worse at every EMP-keyed skill without anything
+ *     explicitly touching those skills, which is the design working rather than a bug.
+ */
+inline int32_t CurrentEmpathy(const StatBlock& acBlock)
+{
+    return CurrentHumanity(acBlock) / 10;
+}
+
+/**
+ * The value a check should actually roll against.
+ *
+ * Every attribute reads as stored EXCEPT Empathy, where the stored figure is the maximum
+ * and the lived value is derived from humanity. Routing every read through one function is
+ * what stops a future check keying off the wrong half of that pair - which is the mistake
+ * that is invisible until somebody notices chrome has no social cost.
+ */
+inline int32_t CurrentAttribute(const StatBlock& acBlock, Attribute aAttribute)
+{
+    return aAttribute == Attribute::Empathy ? CurrentEmpathy(acBlock) : Get(acBlock, aAttribute);
 }
 // ---------------------------------------------------------------------------------------
 // Mutation - the only place these numbers may change
@@ -616,7 +725,9 @@ inline Outcome Resolve(const StatBlock& acBlock, const SkillCatalogue& acCatalog
         outcome.Skill = SkillLevelOf(acBlock, acCheck.SkillId);
     }
 
-    outcome.Stat = Get(acBlock, acCheck.Stat);
+    // CurrentAttribute, not Get: Empathy's stored value is a maximum and rolling against
+    // it would make cyberware socially free. See CurrentEmpathy.
+    outcome.Stat = CurrentAttribute(acBlock, acCheck.Stat);
     outcome.Modifier = acCheck.Modifier;
     outcome.Roll = RollD10(aEngine);
 
