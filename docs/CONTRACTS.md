@@ -76,8 +76,13 @@ test, so a level inserted later lands in the right place without revisiting ever
 - Gaps are deliberate — insert new levels in the gaps rather than renumbering.
 - **Never gate UI on the level alone.** The server re-checks. A hidden button is courtesy; the
   refusal is the security boundary.
-- `kSupport` exists in the ladder but is **not fully wired** as a real role yet; moderator
-  stands in. Do not build a support-only surface assuming it is enforced.
+- **`kSupport` IS a real, enforced role** - corrected 2026-12-27, an earlier note here claimed
+  it was unwired and that moderator stood in, and that was wrong. The Discord role name
+  `support` maps to it (`Config.h:91`), and it gates staff character slots as "the LOWEST
+  staff rung, so this is the widest staff test there is" (`PlayerStore.h:876-879`). What it
+  does NOT have is a feature set of its own: it is used as a FLOOR (`>= kSupport` means "any
+  staff at all"), not as a distinct capability. Build support-aware surfaces on that floor,
+  and check the specific gate before assuming a given action is open to it.
 
 ---
 
@@ -178,4 +183,4 @@ function on purpose.
   macro and is filled from the puppet's AppearanceComponent on save (`ChatSystem.cpp:1051`).
   An earlier audit claimed it was not; that was wrong and is corrected here. What it holds is
   equipment ids, with the same no-per-instance-identity caveat as inventory.
-- `kSupport` is not a real enforced role yet.
+- There is no support-ONLY capability; `kSupport` is a floor, not a feature set (see §2).
