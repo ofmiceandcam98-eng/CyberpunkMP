@@ -475,6 +475,102 @@ int main()
         Expect(legacy.Skills.empty(), "...and no skills");
     }
 
+    // ------------------------- the EMP / humanity coupling, confirmed from pregens ----
+    {
+        // Three pregenerated characters from the free Single Shot Pack, which print current
+        // humanity and both empathy figures together. These are the evidence the coupling
+        // rests on, so they are the fixture rather than numbers somebody liked.
+        struct Case { int32_t empMax; int32_t humanityNow; int32_t empNow; };
+        const Case pregens[] = { {7, 61, 6}, {6, 44, 4}, {5, 36, 3} };
+
+        bool allRight = true;
+        for (const auto& c : pregens)
+        {
+            auto b = Made(6, 6, c.empMax);
+            b.Humanity = c.humanityNow;
+            if (MaxHumanity(b) != c.empMax * 10) allRight = false;
+            if (CurrentEmpathy(b) != c.empNow) allRight = false;
+        }
+        Expect(allRight, "EMP max and EMP current both match the official pregens");
+
+        auto b = Made(6, 6, 8);
+        Expect(CurrentEmpathy(b) == 8, "an unspent character acts at full empathy");
+        Expect(SpendHumanity(b, 25) == Result::Success, "spend humanity on chrome");
+        Expect(CurrentEmpathy(b) == 5, "...and CURRENT empathy falls with it (55/10)");
+        Expect(Get(b, Attribute::Empathy) == 8, "...while the STORED attribute stays the maximum");
+        Expect(MaxHumanity(b) == 80, "...and the ceiling is still keyed to the maximum");
+
+        // The whole point: chrome must cost something socially, without anything
+        // explicitly touching a social skill.
+        SkillCatalogue cat;
+        cat.Define(101, Attribute::Empathy);
+        auto fresh = Made(6, 6, 8);
+        AddSkill(fresh, 101, 3);
+        auto chromed = fresh;
+        SpendHumanity(chromed, 40);
+
+        std::mt19937 e1(99), e2(99);
+        Outcome before = Resolve(fresh,   cat, Check{Attribute::Empathy, 101, 0, 10}, e1);
+        Outcome after  = Resolve(chromed, cat, Check{Attribute::Empathy, 101, 0, 10}, e2);
+        Expect(before.Roll == after.Roll, "same seed, same die - so the difference is the stat");
+        Expect(after.Total < before.Total,
+               "an EMP check gets WORSE after chrome, with no skill touched");
+        Expect(after.Stat == 4 && before.Stat == 8,
+               "...because Resolve rolls against CURRENT empathy, not the stored maximum");
+
+        std::mt19937 e3(99), e4(99);
+        Outcome bodyBefore = Resolve(fresh,   cat, Check{Attribute::Body, 0, 0, 10}, e3);
+        Outcome bodyAfter  = Resolve(chromed, cat, Check{Attribute::Body, 0, 0, 10}, e4);
+        Expect(bodyBefore.Stat == bodyAfter.Stat, "a BODY check is unaffected by humanity");
+    }
+
+    // ----------------------------------------- wounds, confirmed from pregens ----
+    {
+        // 35->18 and 45->23 are the two that refute a floor reading.
+        struct Case { int32_t body; int32_t will; int32_t sw; };
+        const Case cases[] = { {3, 7, 18}, {7, 7, 23}, {6, 6, 20} };
+        bool allRight = true;
+        for (const auto& c : cases)
+        {
+            const auto b = Made(c.body, c.will);
+            if (SeriouslyWoundedThreshold(b) != c.sw)
+            {
+                std::printf("      maxHP %d -> sw %d, expected %d\n",
+                            MaxHitPoints(b), SeriouslyWoundedThreshold(b), c.sw);
+                allRight = false;
+            }
+        }
+        Expect(allRight, "the seriously wounded threshold matches the official pregens");
+
+        const auto b = Made(6, 6);
+        Expect(MaxHitPoints(b) == 40 && SeriouslyWoundedThreshold(b) == 20, "fixture is 40/20");
+        Expect(IsSeriouslyWounded(b, 20),
+               "EXACTLY on the threshold is already wounded - the rule is equals-or-below");
+        Expect(!IsSeriouslyWounded(b, 21), "one above it is not");
+        Expect(IsSeriouslyWounded(b, 1), "far below it is");
+
+        Expect(WoundPenalty(b, 21) == 0, "no penalty while healthy");
+        Expect(WoundPenalty(b, 20) == -2, "the penalty is -2 and NEGATIVE, ready for Modifier");
+        Expect(kSeriouslyWoundedActionPenalty < 0, "...the constant itself carries the sign");
+
+        Expect(!IsMortallyWounded(1), "1 hit point is not mortally wounded");
+        Expect(IsMortallyWounded(0), "0 is");
+        Expect(IsMortallyWounded(-5), "and so is negative");
+
+        Expect(DeathSaveTarget(Made(7, 6)) == 7, "the death save target is BODY");
+        Expect(DeathSaveTarget(Made(3, 9)) == 3, "...and tracks BODY, not WILL");
+    }
+
+    {
+        SkillCatalogue cat;
+        const auto b = Made(6, 6);
+        std::mt19937 e1(7), e2(7);
+        Outcome healthy = Resolve(b, cat, Check{Attribute::Body, 0, WoundPenalty(b, 40), 10}, e1);
+        Outcome hurt    = Resolve(b, cat, Check{Attribute::Body, 0, WoundPenalty(b, 10), 10}, e2);
+        Expect(healthy.Roll == hurt.Roll, "same seed, same die");
+        Expect(hurt.Total == healthy.Total - 2, "a seriously wounded character rolls 2 lower");
+    }
+
     // ---------------------------------------------------------------------------------
     std::printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;

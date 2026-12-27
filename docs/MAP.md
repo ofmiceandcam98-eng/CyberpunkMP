@@ -2618,6 +2618,76 @@ book. Wound thresholds, DV tables, armour SP and cyberware humanity costs are de
   game. Order when authorised: RED4ext first, then ArchiveXL / TweakXL / Codeware /
   input_loader, which all declare RED4ext 1.32.0+; redscript last and never routinely.
 
+### THREE MORE GAMEPLAY LAYERS, AND WHAT THE FREE OFFICIAL MATERIAL SETTLED (2026-12-26)
+
+Built in parallel on top of `StatBlock.h`, same house shape (header-only, `inline`,
+`Result` + `Describe()`, all-or-nothing, **never clamped**), each with its own test. Every
+count below was re-run independently, not taken from the builder.
+
+| Layer | File | Checks |
+|---|---|---|
+| Armour, ablation, mitigation | `code/server/native/Armour.h` | `armour_test` 142 |
+| Cyberware + humanity spend | `code/server/native/Cyberware.h` | `cyberware_test` 145 |
+| Improvement Points, anti-grind | `code/server/native/Progression.h` | `progression_test` 178 |
+| The stat engine they stand on | `code/server/native/StatBlock.h` | `statblock_test` 130 |
+
+All four catalogues (`SkillCatalogue`, `ArmourCatalogue`, cyberware `Catalogue`,
+`AdvancementCosts`) **ship EMPTY and are handed their data**. That is one decision serving
+two masters: balance values compiled into a mutation primitive cannot be retuned, and the
+tables themselves are rulebook-adjacent content we must not ship.
+
+**WHAT THE FREE OFFICIAL MATERIAL CONFIRMED.** R. Talsorian's free Single Shot Pack prints
+ten pregenerated characters with STATs and derived values together, so the formulas could be
+CHECKED rather than transcribed - which is also why none of this is reproducing a ruleset.
+
+- `HP = 10 + 5*ceil((BODY+WILL)/2)` - confirmed, was provisional.
+- `SeriouslyWounded = ceil(maxHP/2)` - 35 to 18 and 45 to 23 **refute a floor reading**.
+  Trigger is official text: **equals or drops below**, so exactly on the line already counts.
+- The seriously-wounded penalty is **-2 to all Actions**, printed on the free character sheet.
+- `DeathSaveTarget = BODY`. The **value** is grounded; the **roll is not** - which die and
+  which direction is not established by any free source, so no resolver is offered. A
+  plausible guess compiled into a function is how an unverified rule becomes load-bearing.
+
+**THE CORRECTION THAT MATTERED: humanity and empathy are ONE quantity, not two.**
+The first version of StatBlock treated humanity as a resource moving independently of EMP.
+It does not. `Humanity_max = EMP_max * 10` **and** `EMP_current = floor(Humanity_current/10)`
+- both 3/3 against the pregens (61 with EMP 6 of 7; 44 with 4 of 6; 36 with 3 of 5).
+
+So the **stored** `Attribute::Empathy` is a MAXIMUM and must never be rolled against. Every
+check goes through `CurrentAttribute()`, which special-cases EMP. The consequence is the
+mechanic working as designed: chrome makes a character worse at every EMP-keyed skill
+without anything touching those skills. There is a test that proves it with the same RNG
+seed on both sides, so the difference is provably the stat and not the die.
+
+**TWO BUGS WORTH REMEMBERING, both found by tests rather than review:**
+
+- `Stats::Name()` promised a `static_assert` in its comment that **did not exist**, and the
+  table was declared `kNames[kAttributeCount]`. An array with fewer initialisers than its
+  stated size is legal C++ and value-initialises the rest to `nullptr` - so appending an
+  eleventh attribute would have compiled cleanly and gone UB at the first `std::string`.
+  The array is now unsized and the `static_assert` is real; a deliberately-short table was
+  compiled to prove it fires.
+- Overflow guards written as `kMin - aDelta` negate `INT32_MIN`, which is not representable
+  - a guard against UB performing UB. Every layer now widens to `int64_t`. `Progression.h`
+  goes further and does its window subtraction unsigned, because `aNow - aStart` on two
+  int64 timestamps is undefined when the difference does not fit.
+
+**THE GATE MOVED.** `tools/Verify.ps1` compiled the unit tests at MSVC's default `/W1`. All
+existing tests were surveyed at `/W4` first (all clean), then the gate was raised - so the
+new layers stay warning-free rather than merely starting that way.
+
+**THE TRAP ANYTHING BUILDING ON THIS MUST KNOW.** A default `StatBlock` has every attribute
+at zero, which is not a legal value, and every record predating the field deserialises into
+exactly that. The derived values do not fail on it, they ANSWER - `MaxHitPoints` returns a
+confident, wrong **10**. Gate on `IsInitialised()`, which requires *every* attribute in
+range because a half-written sheet is the state most likely to produce a plausible wrong
+number. `Cyberware::Install` already checks it before even looking the id up, for the exact
+reason that a zero-cost piece would otherwise succeed on a character who does not exist.
+
+**NOT WIRED INTO `CharacterRecord`.** Nothing persists any of this yet; that step changes the
+on-disk save format for every character and is filed on the Atlas as its own decision.
+
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |
