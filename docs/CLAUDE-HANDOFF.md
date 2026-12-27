@@ -177,9 +177,11 @@ export PATH="$PATH:/c/Program Files/GitHub CLI"
 once: `xmake f -p windows -a x64 --vs_sdkver=10.0.22621.0`. Pins are load-bearing (SDK
 10.0.22621, protobuf-cpp 29.3, pnpm 9) — see CONTRIBUTING.md.
 
-**Building from an agent worktree (`.claude/worktrees/agent-*`) needs TWO extra things,
-and without either one "it compiles" is not evidence of anything.** Both were found the
-hard way on 2026-12-27 and are on the Atlas.
+**Building from ANY linked worktree needs THREE extra things, and without them "it compiles"
+is not evidence of anything.** All three were found the hard way on 2026-12-27 and are on the
+Atlas. Not just `.claude/worktrees/agent-*`: trap 2 also bit a worktree created by hand
+outside the main checkout, so do not read these as agent-only. Trap 1 is the one that is
+specific to worktrees nested INSIDE the checkout.
 
 1. **Pass `-P .` to every xmake command.** The worktrees sit INSIDE the main checkout, so
    xmake walks up, finds the repo-root `xmake.lua` first and builds **the main checkout** —
@@ -202,6 +204,27 @@ hard way on 2026-12-27 and are on the Atlas.
    `build/windows/x64/release/CyberpunkMP.dll` **inside the worktree** — check its path and
    timestamp, not the exit code; the main checkout has a `CyberpunkMP.dll` at that same
    relative path and confusing the two is the whole trap.
+
+3. **The C# binding generator had to be taught what a worktree is** - fixed, but know why.
+   `SdkGenerator/Program.cs` derived its output directory by cutting `.git` off the path git
+   reported. A linked worktree's git folder lives at `<main>/.git/worktrees/<name>`, so the
+   answer was THE MAIN CHECKOUT: it read that checkout's headers and wrote the bindings
+   there, and the worktree's own build then failed in the C# half with 16 errors saying
+   `namespace 'Internal' does not exist` - **before compiling a single `.cpp`**, which is why
+   this reads as a C# problem and not a worktree problem. zeldfep fixed it in `647d58f4`
+   (it reads the `gitdir` file, which only a worktree has); that commit is NOT on `fork/main`,
+   so it is cherry-picked onto `integration/red-foundation`. Branch from `fork/main` anywhere
+   else and you will meet this again.
+
+   `CyberpunkSdk.Internal.cs` is GENERATED and gitignored, so a missing one looks like a
+   missing file rather than a build step that wrote it into the wrong repository.
+
+   With all three done, a full `xmake -y -j4` from the worktree exits 0 with **zero** C++, C#
+   and LNK errors and leaves BOTH halves inside the worktree:
+   `build/windows/x64/release/CyberpunkMP.dll` (~5.1 MB) and `Server.Native.dll` (~6.9 MB).
+   Measured on `integration/red-foundation`, 2026-12-27. Before that fix the server half had
+   never been built from a worktree at all - so any claim about server C++ made from one
+   before today rests on the static checks alone.
 
 **Verify before shipping** (crew rule): `.\tools\Verify.ps1` — 116 checks incl.
 `tools/tests/*.cpp` (auto-discovered; a new test file is picked up with no wiring).
