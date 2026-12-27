@@ -164,7 +164,12 @@ const MEASURED = [
   ['bin\\x64\\winmm.dll', '1.30.0', '1.30.0'],
   ['red4ext\\plugins\\ArchiveXL\\ArchiveXL.dll', '1.28.6.2612081749', '1.28.6'],
   ['red4ext\\plugins\\TweakXL\\TweakXL.dll', '1.12.0.2612081740', '1.12.0'],
-  ['red4ext\\plugins\\Codeware\\Codeware.dll', '1.21.2.2610282001', '1.21.2'],
+  // Codeware re-measured 2026-12-27 after updating 1.21.2 -> 1.23.0 on this machine, which is
+  // the version that compiles under REDscript 1.0 (1.22.0 is where 2.51 support landed). This
+  // fixture is a SNAPSHOT of one machine's installed files, so it breaks whenever a framework
+  // there is updated - and that is the point: it is the only check that holds our PE parser
+  // against what Windows actually reports, rather than against itself.
+  ['red4ext\\plugins\\Codeware\\Codeware.dll', '1.23.0.122519', '1.23.0'],
   // input_loader's ProductVersion is the GAME version it targets, not its own. Pinned
   // here because that trap is what frameworkversions.js keys on.
   ['red4ext\\plugins\\input_loader\\input_loader.dll', '0.2.6', '2.50'],
