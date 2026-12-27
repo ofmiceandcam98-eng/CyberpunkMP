@@ -2739,6 +2739,45 @@ on-disk save format for every character and is filed on the Atlas as its own dec
   no longer continue and the caller performs the teardown, so the decision and the teardown
   are testable apart. **Not wired to a chair fixture, a route, or any client message yet.**
 
+### DEAD ADDRESS HASHES ON 2.51, AND WHY THEY NO LONGER KILL THE GAME (2026-12-26)
+
+- **Eight hashes our client declares are absent from 2.51's address library**, five of them on
+  live call paths. `Core::RawFunc` resolves LAZILY, so nothing failed at startup - the mod
+  loaded, reached the menu, and `Relocation-inl.hpp:60-63` called **`TerminateProcess`** the
+  instant a remote appearance was built or a remote vehicle made remote-driven.
+- **The kills are now contained.** `RED4ext.dll` exports exactly ONE symbol,
+  `RED4ext_ResolveAddress` (verified with dumpbin: ordinal 1, and the only export), and it
+  **returns 0** for a missing hash. It is the SDK wrapper that turns that zero into
+  `TerminateProcess`. Calling the export directly and null-checking converts "the game dies"
+  into "the feature degrades and logs why". **Five guaranteed process kills became zero**; what
+  is left is four logged degradations - a remote player in default appearance, garments in base
+  variant, a network vehicle keeping a live rigid body (the "cars explode when another player
+  gets in" bug returning), and a vehicle that may be undrivable or accept local input.
+- **ONE hash was genuinely replaced.** `1934369954 GetPlacementSlot` now goes through RTTI as
+  `Item_Record.GetPlacementSlotsItemHandle(Int32)`, confirmed against this install by
+  type-checking a probe. The weak variant `GetPlacementSlotsItem` returns `wref<>`, and the
+  compiler's coercion error is how the right one of the two was identified.
+- **A dead hash CANNOT be looked up by name, and this is the finding that reframes the task.**
+  Only **76 of 1,007,628** entries carry a `symbol` field at all, and those 76 are REDengine
+  core (`rtti::*`, `red::memory::*`), not the gameplay functions a mod hooks. The hash is not
+  derivable from a name either - FNV1a-32, FNV1-32, FNV1a-64-low and CRC32 were all tested
+  against known (name, hash) pairs and none match. No linker map and no PDB ship with the game.
+  **There is no offline route from a dead hash to its replacement**, so "find the sibling hash"
+  is dead on arrival and the only remaining route for the two vehicle setters is a signature
+  scan of `Cyberpunk2077.exe`. Budget that as its own task; it is the long pole.
+- **`tools/address-sweep/`** re-runs this after every game patch in ~5s. Its first version was
+  WRONG in the most dangerous way: a regex with a nested alternation backtracked out and matched
+  76 of 1,007,628 entries silently, then reported `CRTTISystem_Get` and `CNamePool_Get` as
+  missing - core symbols without which no RED4ext mod could load at all, which is the reductio
+  that caught it. **Three control hashes are now baked in as an abort**: the tool exits 2 and
+  prints nothing else if the entry count is under 500k, if any control fails to resolve, or if a
+  bogus hash resolves. 25/25 selftest. Scope is our code only - vendored upstream SDK copies are
+  behind `--include-vendor`, because folding them in inflates the surface with findings nobody
+  here can action.
+- **Not swept: non-hash fragility.** The raw vtable offset `+0x328` in `MakeRemoteDriven` and the
+  `engineData->unk61` write are unversioned struct offsets that a patch breaks just as silently,
+  and nothing checks them.
+
 ## 2. CODE MAP — where things live, and the gotcha that bites there
 
 | Area | Path | What lives there | Load-bearing gotcha |

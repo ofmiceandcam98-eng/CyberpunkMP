@@ -19,6 +19,84 @@
 #include "App/World/FlecsThread.h"
 
 
+// ---------------------------------------------------------------------------------------
+// Resolving an address hash WITHOUT taking the process down with it.
+//
+// Core::RawFunc goes through RED4ext::UniversalRelocBase::Resolve, which on a hash the game no
+// longer has puts up a MessageBox and calls TerminateProcess
+// (vendor/RED4ext.SDK/include/RED4ext/Relocation-inl.hpp:56-64). It resolves LAZILY, on first
+// call, so nothing warns at build time or at startup.
+//
+// RED4ext.dll's exported resolver does NOT terminate - it RETURNS 0 for a hash it cannot find,
+// and the SDK wrapper is what turns that into a kill. Calling the export directly and checking
+// for null converts "the game dies" into "this vehicle is not made kinematic and the log says
+// so", which brings back the interpenetration bug MakeRemoteDriven exists to prevent but keeps
+// everybody in the session.
+//
+// THIS BELONGS IN code/client/Core/Raw.hpp, as an OptionalRawFunc beside RawFunc. It is
+// duplicated here and in Game/CharacterCustomizationSystem.h only because this change was
+// scoped to the files with dead hashes in them; fold it into Core when that file is free.
+namespace NcoGuardedAddress
+{
+static uintptr_t TryResolve(uint32_t aHash)
+{
+    using resolve_t = uintptr_t (*)(uint32_t);
+    static const resolve_t s_resolve = []() -> resolve_t
+    {
+        const auto handle = GetModuleHandleA("RED4ext.dll");
+        return handle ? reinterpret_cast<resolve_t>(GetProcAddress(handle, "RED4ext_ResolveAddress")) : nullptr;
+    }();
+    return s_resolve ? s_resolve(aHash) : 0;
+}
+
+// Null if this hash is not in the installed game's address library. Resolved once.
+template <uint32_t AHash, typename TFunc>
+static TFunc TryGet()
+{
+    static const TFunc s_fn = reinterpret_cast<TFunc>(TryResolve(AHash));
+    return s_fn;
+}
+} // namespace NcoGuardedAddress
+
+// DEAD ON 2.51 - both of these hashes are absent from the installed game's address library
+// (bin/x64/cyberpunk2077_addresses.json), and both are on this live path.
+//
+//   4039776020  SetIsPlayerControlled(vehicleBaseObject*, bool)
+//   1585713002  SetKinematic(vehicleBaseObject*, bool)
+//
+// No RTTI replacement was found, and the search was not shallow. Type-checking probes against
+// this install's own r6/cache/final.redscripts with engine/tools/scc.exe show that on 2.51
+// neither SetIsPlayerControlled nor SetIsKinematic nor ToggleKinematic is a script-RTTI method
+// on VehicleObject or WheeledObject, SetIsKinematic is not on PhysicalMeshComponent,
+// MeshComponent, IPlacedComponent, ColliderComponent or IComponent, and ToggleKinematic and
+// SetIsPlayerVehicle are not on VehicleComponent. (VehicleObject.IsPlayerControlled(),
+// .IsVehicle(), .TurnEngineOn(Bool) and .GetVehicleComponent() DO exist, so the class is
+// reachable - these particular setters are not exposed.)
+//
+// Note the limit of that evidence: it proves absence from the SCRIPT RTTI, which is a subset
+// of the native RTTI. It does not prove the functions are unreachable, only that the cheap
+// route is closed. Finding them again needs a signature scan against Cyberpunk2077.exe, which
+// is genuine reverse engineering and is NOT done here.
+//
+// And the address library cannot help: only 76 of its 1,007,628 entries carry a symbol name,
+// so a dead hash cannot be looked up by name and the replacement cannot be searched for.
+// See tools/address-sweep/README.md.
+// SetFlags (1620777158) is deliberately NOT listed here: its hash is still present on 2.51, so
+// it stays a plain Core::RawFunc. Only genuinely dead hashes get a kHash_ constant - the sweep
+// keys on that name to report what is guarded, and a live hash in this list would read as a
+// broken feature for as long as the constant existed.
+constexpr uint32_t kHash_SetIsPlayerControlled = 4039776020UL;
+constexpr uint32_t kHash_SetKinematic = 1585713002UL;
+using VehicleBoolSetter_t = void (*)(Red::vehicle::BaseObject*, bool);
+
+// One line per missing hash, once per session, naming the consequence rather than just the
+// failure - the next person reads this in a log with no idea what a hash is.
+static void WarnMissingVehicleAddress(const char* aName, uint32_t aHash, const char* aConsequence)
+{
+    spdlog::error("[VehicleSystem] {} (hash {}) is not in this game build's address library - {}. "
+                  "Run tools/address-sweep/Sweep.ps1.", aName, aHash, aConsequence);
+}
+
 // Puts a network vehicle fully under remote control: no local player input, no local
 // physics. Interpolation drives these with ForceMoveTo, so a live rigid body here is not
 // just wasted work - a network copy spawns at the same transform as the local world's own
@@ -33,14 +111,19 @@ static void MakeRemoteDriven(const Red::Handle<Red::vehicle::WheeledBaseObject>&
         return;
 
     // called from vehicle::actions::DriveAction::OnStart
-    static Core::RawFunc<4039776020UL, void (*)(Red::vehicle::BaseObject*, bool)> SetIsPlayerControlled;
+    // SetFlags' hash is still present on 2.51; the other two are not - see the block above.
+    const auto SetIsPlayerControlled = NcoGuardedAddress::TryGet<kHash_SetIsPlayerControlled, VehicleBoolSetter_t>();
     static Core::RawFunc<1620777158UL, void (*)(Red::vehicle::BaseObject*, uint32_t)> SetFlags;
-    static Core::RawFunc<1585713002UL, void (*)(Red::vehicle::BaseObject*, bool)> SetKinematic;
+    const auto SetKinematic = NcoGuardedAddress::TryGet<kHash_SetKinematic, VehicleBoolSetter_t>();
 
     // Step logging bisects a native crash in this path: the last line printed before
     // silence names the killer. Cheap, and this path runs a handful of times per session.
     spdlog::info("[VehicleSystem] MakeRemoteDriven: SetIsPlayerControlled");
-    SetIsPlayerControlled(aVehicle, false);
+    if (SetIsPlayerControlled)
+        SetIsPlayerControlled(aVehicle, false);
+    else
+        WarnMissingVehicleAddress("SetIsPlayerControlled", kHash_SetIsPlayerControlled,
+                                  "a network vehicle may still accept local player input");
     // turn on engine
     spdlog::info("[VehicleSystem] MakeRemoteDriven: engine vcall");
     reinterpret_cast<void (*)(Red::vehicle::WheeledBaseObject*, bool)>(*(uintptr_t*)(*(uintptr_t*)aVehicle.instance + 0x328))(aVehicle, true);
@@ -50,7 +133,13 @@ static void MakeRemoteDriven(const Red::Handle<Red::vehicle::WheeledBaseObject>&
     SetFlags(aVehicle, 0x10);
     SetFlags(aVehicle, 0x80);
     spdlog::info("[VehicleSystem] MakeRemoteDriven: SetKinematic");
-    SetKinematic(aVehicle, true);
+    if (SetKinematic)
+        SetKinematic(aVehicle, true);
+    else
+        WarnMissingVehicleAddress("SetKinematic", kHash_SetKinematic,
+                                  "this network vehicle keeps a live rigid body, so expect the "
+                                  "depenetration impulse this function exists to prevent (the "
+                                  "\"cars explode when another player gets in\" report)");
     spdlog::info("[VehicleSystem] MakeRemoteDriven: done");
 }
 
@@ -65,11 +154,24 @@ static void MakeLocallyDriven(const Red::Handle<Red::vehicle::WheeledBaseObject>
     if (!aVehicle)
         return;
 
-    static Core::RawFunc<4039776020UL, void (*)(Red::vehicle::BaseObject*, bool)> SetIsPlayerControlled;
-    static Core::RawFunc<1585713002UL, void (*)(Red::vehicle::BaseObject*, bool)> SetKinematic;
+    // Both hashes are dead on 2.51 - see the block above MakeRemoteDriven. Guarded, because
+    // this is the handoff that lets you actually drive a car the server just gave you: a
+    // terminate here kills the client at the moment authority arrives.
+    const auto SetIsPlayerControlled = NcoGuardedAddress::TryGet<kHash_SetIsPlayerControlled, VehicleBoolSetter_t>();
+    const auto SetKinematic = NcoGuardedAddress::TryGet<kHash_SetKinematic, VehicleBoolSetter_t>();
 
-    SetKinematic(aVehicle, false);
-    SetIsPlayerControlled(aVehicle, true);
+    if (SetKinematic)
+        SetKinematic(aVehicle, false);
+    else
+        WarnMissingVehicleAddress("SetKinematic", kHash_SetKinematic,
+                                  "physics cannot be woken on a vehicle we were just given "
+                                  "authority over, so it may be undrivable");
+    if (SetIsPlayerControlled)
+        SetIsPlayerControlled(aVehicle, true);
+    else
+        WarnMissingVehicleAddress("SetIsPlayerControlled", kHash_SetIsPlayerControlled,
+                                  "a vehicle we were just given authority over may not accept "
+                                  "local player input");
 }
 
 void VehicleSystem::OnWorldAttached(RED4ext::world::RuntimeScene* aScene)
