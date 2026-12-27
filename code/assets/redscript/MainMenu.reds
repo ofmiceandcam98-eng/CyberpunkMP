@@ -76,6 +76,22 @@ public class MpSelectorPoll extends DelayCallback {
             return;
         }
 
+        /*
+         * LOADING IS A STATE, AND IT WAS WRITTEN AND NEVER SHOWN.
+         *
+         * MpUpdatePanel draws "signing in..." for exactly this - the server has been asked
+         * and has not answered - but the only call to it was inside the branch above, which
+         * is the branch where the answer has ALREADY arrived. So the one moment the line
+         * exists to cover was the one moment nothing asked for it, and pressing CONNECT
+         * showed nothing at all for up to two and a half seconds before either the selector
+         * appeared or MpConnectFailed said it had given up.
+         *
+         * Every tick rather than once at the press: the press itself happens before this
+         * poll is scheduled, and a line set once could be cleared by any menu rebuild in
+         * between. Re-asserting it costs a SetText on a string that is already there.
+         */
+        this.controller.MpUpdatePanel();
+
         this.attempts += 1;
 
         if this.attempts >= 10 {
@@ -365,6 +381,15 @@ public func MpUpdatePanel() -> Void {
      * line; once the screen is open it owns the display.
      */
     if this.m_csOpen {
+        // THE SCREEN OWNS THE DISPLAY, so the status line gets out of its way rather than
+        // leaving "signing in..." floating in the top-right corner of it. Clearing rather
+        // than hiding: the panel is fit-to-content, so an empty text draws nothing, and the
+        // next not-connected message puts it straight back with no visibility flag to get
+        // wrong. The selector says everything from here on, on its own status line.
+        if IsDefined(this.m_mpDetail) {
+            this.m_mpDetail.SetText("");
+        }
+
         this.MpCsOpen();
         return;
     }
@@ -490,6 +515,38 @@ private func PopulateMenuItemList() -> Void {
     MpCsLog(s"PopulateMenuItemList - network defined=\(IsDefined(network))");
 
     /*
+     * BUILD THE STATUS LINE. IT HAD NO CALLER AT ALL, so none of it has ever been on screen.
+     *
+     * MpBuildPanel is the only thing that assigns m_mpPanel and m_mpDetail, and nothing
+     * called it - so m_mpDetail was permanently undefined and every message written against
+     * it was unreachable behind its own IsDefined guard. Seven of them, all on the path a
+     * returning player takes:
+     *
+     *   "signing in..."                                    the server was asked, no answer yet
+     *   the server's own refusal sentence                  GetCharacterError, verbatim
+     *   "Could not reach the server. Try again in a moment." CONNECT gave up
+     *   "No character yet - NEW CHARACTER makes one."       an empty account
+     *   "Press DELETE again to confirm" / "deleting..."     the trash can's two presses
+     *
+     * This is the root of Atlas a-refused-connect-at-the-main-menu-shows-the-player-nothing,
+     * which filed it as INFERRED against the HUD popup and noted nobody had rendered it. The
+     * HUD popup is a second problem; THIS is why the menu itself said nothing. zeldfep's
+     * thirty-plus denied connects across four sessions were each reported as "connect does
+     * nothing" because, as far as the screen was concerned, it did.
+     *
+     * Here because PopulateMenuItemList is the one wrap that runs on every menu rebuild, and
+     * MpBuildPanel returns immediately once the panel exists, so calling it every time costs
+     * a field read. A rebuild that happens before the root widget exists logs and leaves the
+     * panel unbuilt, and the next rebuild makes it - so an early menu heals itself instead of
+     * stranding the status line for the session.
+     *
+     * BELOW THE VANILLA GUARD, not above it. An empty text draws nothing, but the rule for a
+     * plain Cyberpunk launch is "no trace of the mod on it" and a widget parented to the menu
+     * root is a trace whether or not it has pixels in it. So the build sits after that branch
+     * has returned, and only a launcher client ever gets one.
+     */
+
+    /*
      * NOT LAUNCHED THROUGH NIGHT CITY ONLINE: the mod is not here.
      *
      * Cam's rule, 2026-09-03 - a plain Cyberpunk launch must not be able to connect, play,
@@ -512,6 +569,10 @@ private func PopulateMenuItemList() -> Void {
         wrappedMethod();
         return;
     }
+
+    // A launcher client, so it gets a status line. See the banner at the top of this
+    // function for what had never been on screen without this call.
+    this.MpBuildPanel();
 
     /*
      * LAUNCHED THROUGH THE LAUNCHER: this is a multiplayer client, so the singleplayer

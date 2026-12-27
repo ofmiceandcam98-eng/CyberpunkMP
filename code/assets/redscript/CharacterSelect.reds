@@ -1994,7 +1994,27 @@ public func MpCsClickAt(x: Float, y: Float) -> Void {
 public func MpCsAct() -> Void {
     let network = GameInstance.GetNetworkWorldSystem();
 
+    /*
+     * DISCONNECTED SAYS SO. This returned in silence, and silence is the single most
+     * expensive bug shape this project has.
+     *
+     * The shared contract names disconnected as a state every UI must handle, for a reason
+     * that is already written in this project's own history: nothing on this screen is
+     * authoritative once the link is gone - the roster it is drawn from, the caret, the
+     * level on every card - and saying nothing about that is indistinguishable from the
+     * button being broken. Thirty-plus denied connects went in as "connect does nothing"
+     * (Atlas a-refused-connect-at-the-main-menu-shows-the-player-nothing) because the only
+     * place a refusal was drawn was somewhere that does not render at the menu.
+     *
+     * OUR OWN WORDS, and only here. A refusal the SERVER made is shown verbatim on the
+     * status line from GetCharacterError, because a refusal translated at the UI boundary
+     * becomes two strings that drift. A dropped link has no server sentence to show - there
+     * is no server on the other end of it - so this one is ours, and it names what broke and
+     * the way back, which is what the design language asks an error to do.
+     */
     if !IsDefined(network) || !network.IsConnected() {
+        MpCsLog(s"act pressed on slot \(this.m_csCursor + 1) with no connection - saying so");
+        this.MpCsSay("Not connected - nothing on this screen is current. Press ESC, then CONNECT.");
         return;
     }
 
@@ -2074,8 +2094,14 @@ public func MpCsDelete() -> Void {
     }
 
     let network = GameInstance.GetNetworkWorldSystem();
+
+    // Same silence as MpCsAct had, and the same fix - see the banner there. A DELETE that
+    // looks dead is worse than most: the next thing somebody does about a dead delete is
+    // press it again, and the press after the link comes back is the one that lands.
     if !IsDefined(network) || !network.IsConnected() {
-        MpCsLog(s"delete clicked with no connection");
+        MpCsLog(s"delete clicked with no connection - saying so");
+        this.m_csDeleteArmed = false;
+        this.MpCsSay("Not connected - nothing can be deleted. Press ESC, then CONNECT.");
         return;
     }
 
