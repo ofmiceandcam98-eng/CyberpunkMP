@@ -97,6 +97,55 @@ public func MpCsLog(text: String) -> Void {
 public func MpCsMaxSlots() -> Int32 = 4
 
 /**
+ * THE SETTLE: how long after this screen is drawn before it will act on a click.
+ *
+ * THE BUG THESE EXIST FOR, and it cost zeldfep a whole session as somebody he did not
+ * choose to be (Atlas the-character-selector-acts-on-the-click-that-opened-it-and,
+ * test.116, client log CyberpunkMP_2026-12-08_22-17-55.log):
+ *
+ *   22:22:04.029  character screen open - 4 of 4 slot(s) unlocked, caret on 0
+ *   22:22:04.085  click screen=638,575 -> click map: CARD 2     (56 ms after open)
+ *   22:22:04.242  click screen=638,575 -> create in empty slot 2  (157 ms after that)
+ *   22:22:04.xxx  MULTIPLAYER - NEW CHARACTER selected from the main menu
+ *
+ * Nobody clicks twice in 200 ms on one pixel. That is the MAIN-MENU click that connected -
+ * the press on MULTIPLAYER, and its release or its double - arriving at a screen that drew
+ * itself underneath the cursor while the mouse button was still travelling. The first
+ * arrival moved the caret onto an empty slot; the second, at the SAME pixel, matched
+ * "cursor is already on this card" and ran the creator. He played the session as an empty
+ * new character instead of Pajeet, and the next connect came back 'active slot 1 (EMPTY)'.
+ *
+ * So the screen refuses to act on a click until it has been up long enough that the click
+ * cannot be the one that opened it, and refuses again for a shorter beat after every
+ * rebuild - which is what makes the second half, "cursor is already on this card, so act on
+ * it", require a SEPARATE gesture rather than the other half of one press.
+ *
+ * THESE TWO NUMBERS ARE PROPOSALS, not measurements. What is measured is the gesture they
+ * have to beat: 56 ms and 157 ms. kOpen is long because there is no reason on earth to
+ * click within three quarters of a second of a screen appearing, and that window is where
+ * the stray menu click lands. kRebuild is short because it sits between two clicks a person
+ * MEANT to make, and swallowing one of those is its own bug - a deliberate re-click lands
+ * somewhere north of 300 ms, an OS double-click south of 200.
+ */
+public func MpCsSettleOpen() -> Float = 0.75
+
+public func MpCsSettleRebuild() -> Float = 0.25
+
+/**
+ * How many clicks the settle may eat before it is declared broken.
+ *
+ * GIVE SILENCE A BRANCH. If the delay callback never fires - a wrong system at the menu, a
+ * patch moving DelaySystem, anything - every number above becomes "forever", and a screen
+ * that answers no click at all is far worse than the bug being fixed here. The same
+ * reasoning as the unconditional menu-list restore in MpCsHideMenuList's banner: a guard
+ * with no way out of it is the more expensive failure.
+ *
+ * Escape and the arrow keys are handled outside the click branch and are never gated, so
+ * there is no way to be STUCK on this screen either way. This is about it being usable.
+ */
+public func MpCsSettleGiveUp() -> Int32 = 4
+
+/**
  * A filled rectangle at an absolute position.
  *
  * Every plate, rule, border and bar on this screen is one of these. Anchored top-left with
@@ -590,6 +639,25 @@ let m_csDeleteArmed: Bool;
 @addField(SingleplayerMenuGameController)
 let m_csLocked: Bool;
 
+// THE SETTLE - see MpCsSettleOpen for the session it cost and the log that proves it.
+//
+// True once this screen will act on a click. Armed false by every MpCsOpen and lifted by
+// MpCsPointerSettle, so a click that arrives before the screen has settled - the main-menu
+// press that opened it, or the second half of one gesture - is logged and dropped instead of
+// creating a character nobody asked for.
+@addField(SingleplayerMenuGameController)
+let m_csPointerLive: Bool;
+
+// Which arming the settle callback belongs to. Two opens in quick succession put two
+// callbacks in flight, and the older one must not declare the newer screen settled.
+@addField(SingleplayerMenuGameController)
+let m_csPointerGen: Int32;
+
+// How many clicks this arming has eaten. The escape hatch out of a callback that never
+// fires; see MpCsSettleGiveUp.
+@addField(SingleplayerMenuGameController)
+let m_csPointerEaten: Int32;
+
 /**
  * THE MENU GOES AWAY WHILE THE SELECTOR IS UP.
  *
@@ -634,6 +702,84 @@ public func MpCsShowMenuList() -> Void {
     }
 }
 
+// ============================================================================ settle
+
+/**
+ * Lifts the settle once the screen has been up long enough to be sure a click is a decision.
+ *
+ * A DELAY CALLBACK RATHER THAN A CLOCK, deliberately. There is no world running behind this
+ * menu, so the simulation clock is not a thing that can be relied on here - and the delay
+ * system demonstrably works at the main menu, because MpSelectorPoll, MpDeletePoll,
+ * MpMenuReadyPoll and MpCsDeleteRefresh all run on it from this exact controller. Using the
+ * mechanism that is already proven on this screen beats a fifth guess at a clock API.
+ */
+public class MpCsPointerSettle extends DelayCallback {
+    public let controller: wref<SingleplayerMenuGameController>;
+    public let generation: Int32;
+
+    public func Call() -> Void {
+        if !IsDefined(this.controller) {
+            return;
+        }
+
+        this.controller.MpCsPointerSettled(this.generation);
+    }
+}
+
+/**
+ * Stop acting on clicks for a beat, and schedule the lift.
+ */
+@addMethod(SingleplayerMenuGameController)
+public func MpCsArmPointer(seconds: Float) -> Void {
+    this.m_csPointerGen += 1;
+    this.m_csPointerLive = false;
+    this.m_csPointerEaten = 0;
+
+    let settle = new MpCsPointerSettle();
+    settle.controller = this;
+    settle.generation = this.m_csPointerGen;
+
+    GameInstance.GetDelaySystem(GetGameInstance()).DelayCallback(settle, seconds, false);
+}
+
+/**
+ * The lift. Ignores a callback from an arming that has already been superseded.
+ */
+@addMethod(SingleplayerMenuGameController)
+public func MpCsPointerSettled(generation: Int32) -> Void {
+    if generation != this.m_csPointerGen {
+        return;
+    }
+
+    this.m_csPointerLive = true;
+}
+
+/**
+ * Should this click be acted on? Called once per click, because it counts.
+ *
+ * The count is the whole reason this is a method and not a field read: it is what turns a
+ * settle that never lifts into a screen that works slightly late, rather than a screen that
+ * is dead for the rest of the session.
+ */
+@addMethod(SingleplayerMenuGameController)
+public func MpCsTakeClick() -> Bool {
+    if this.m_csPointerLive {
+        return true;
+    }
+
+    this.m_csPointerEaten += 1;
+
+    if this.m_csPointerEaten >= MpCsSettleGiveUp() {
+        MpCsLog(s"the settle never lifted after \(this.m_csPointerEaten) click(s) - going live anyway;" +
+                " the delay callback did not fire, which is a bug in its own right");
+        this.m_csPointerLive = true;
+        return true;
+    }
+
+    MpCsLog(s"click ignored - the screen is still settling (\(this.m_csPointerEaten) of \(MpCsSettleGiveUp()))");
+    return false;
+}
+
 // ============================================================================ build
 
 /**
@@ -670,6 +816,26 @@ public func MpCsOpen() -> Void {
     if !this.m_csOpen {
         network.LeaveWorld();
     }
+
+    /*
+     * ARM THE SETTLE BEFORE A SINGLE RECTANGLE IS DRAWN, so there is no window in which the
+     * screen is on the glass and will still act on whatever is already in flight.
+     *
+     * A FRESH OPEN gets the long window: the click that reaches it is the main-menu press
+     * that asked for this screen, and it lands on a card because that is where the cursor
+     * happened to be.
+     *
+     * A REBUILD gets the short one, and this is the half that makes "a second click on the
+     * same card acts on it" safe. Every gesture that changes what the screen offers ends by
+     * rebuilding - MpCsSelect, MpCsDelete's arm, MpCsToggleLock - so re-arming here covers
+     * all of them in one place, and the duplicate that arrives 157 ms later is eaten while
+     * the one a person makes next is not.
+     *
+     * This is also why the arm is HERE and not in each caller: a new gesture added later
+     * gets the guard for free, and the one that forgets it is the one that deletes
+     * somebody's character on a double-click.
+     */
+    this.MpCsArmPointer(this.m_csOpen ? MpCsSettleRebuild() : MpCsSettleOpen());
 
     if IsDefined(this.m_csRoot) {
         this.m_csRoot.RemoveAllChildren();
@@ -892,7 +1058,11 @@ public func MpCsOpen() -> Void {
      */
     this.MpCsHideMenuList();
 
-    MpCsLog(s"character screen open - \(unlocked) of \(MpCsMaxSlots()) slot(s) unlocked, caret on \(this.m_csCursor)");
+    // The settle is named on this line because this is the line every diagnosis of this
+    // screen starts from, and the next person reading a log needs to know the guard armed
+    // without going looking for a second line that might not be there.
+    MpCsLog(s"character screen open - \(unlocked) of \(MpCsMaxSlots()) slot(s) unlocked, caret on \(this.m_csCursor)" +
+            s", pointer live=\(this.m_csPointerLive) (arming \(this.m_csPointerGen))");
 
     /*
      * PIPELINE PROBE - answers one question and then comes out.
@@ -1239,7 +1409,27 @@ protected cb func OnGlobalRelease(e: ref<inkPointerEvent>) -> Bool {
         MpCsLog(s"click screen=\(pos.X),\(pos.Y)  authored=\(ax),\(ay)");
 
         // The click map sees every click first. True means it was for the tool.
+        //
+        // AHEAD OF THE SETTLE on purpose: the map is the dev instrument that measures where
+        // clicks land, and a stray one is data it wants rather than harm it can do. Nothing
+        // it reports acts on a character.
         if this.MpCsMapTake(ax, ay, pos.X, pos.Y) {
+            e.Handle();
+            return true;
+        }
+
+        /*
+         * THE SETTLE GATE. The position above is logged either way, because where a dropped
+         * click landed is the evidence that says whether this guard is doing its job - the
+         * only reason the bug it fixes was diagnosable at all was that the click line and
+         * the create line were in the same log a millisecond apart.
+         *
+         * Consumed, not passed on. The screen covers the whole surface while it is up, so a
+         * click it declines to act on still must not reach the menu items underneath it -
+         * that is the same guard the comment below this block is about, and letting a
+         * settling click through would be a new way into exactly that bug.
+         */
+        if !this.MpCsTakeClick() {
             e.Handle();
             return true;
         }
