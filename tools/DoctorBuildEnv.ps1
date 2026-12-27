@@ -216,6 +216,13 @@ add_packages("mimalloc")'
 $packagesRoot  = Join-Path $env:LOCALAPPDATA '.xmake\packages'
 $confPath      = Join-Path $Repo '.xmake\windows\x64\xmake.conf'
 $sdkRoot       = 'C:\Program Files (x86)\Windows Kits\10\include'
+
+# The ONE SDK this project builds against. docs/CLAUDE-HANDOFF.md names the same version and
+# the two must not drift: this script used to suggest whichever SDK sorted NEWEST, so the doc
+# said 10.0.22621.0 while the tool said 10.0.26100.0 - and whoever followed the tool got a
+# build nobody else could reproduce. Cam's call, 2026-12-27: pin it, for reproducible builds.
+# Change it HERE and in the handoff in the SAME commit, or the disagreement comes straight back.
+$ProjectSdk    = '10.0.22621.0'
 # EVERY edition's toolset root, under BOTH Program Files - x86 is where BuildTools
 # lands, plain Program Files is the installer default for full VS. Picking one edition
 # (or falling back to the VS root, whose children are edition names and never change)
@@ -290,7 +297,7 @@ if (Test-Path $confPath) {
             Finding -Summary "no vs_sdkver pin with $($installed.Count) Windows SDKs installed" `
                     -What "toolchain detection picks an SDK per detect-cache lifetime; after any cache reset it can pick a DIFFERENT one than the artifacts in build\.objs were baked with - two SDKs on one compile line, C2011 corecrt redefinitions" `
                     -Where $confPath `
-                    -Fix "pin it: xmake f --vs_sdkver=$(($installed | Sort-Object Name | Select-Object -Last 1).Name) --game=""<game exe path>"" (a partial 'xmake f' RESETS --game to its default - always re-pass it)"
+                    -Fix "pin it: xmake f --vs_sdkver=$(if (Test-Path (Join-Path $sdkRoot $ProjectSdk)) { $ProjectSdk } else { ($installed | Sort-Object Name | Select-Object -Last 1).Name }) --game=""<game exe path>"" (a partial 'xmake f' RESETS --game to its default - always re-pass it)"
         } else {
             Ok "single SDK installed; pin optional"
         }
@@ -299,8 +306,16 @@ if (Test-Path $confPath) {
                 -What "every compile fails at the first system header" `
                 -Where (Join-Path $sdkRoot $pinned) `
                 -Fix "install that SDK, or re-pin to an installed one: xmake f --vs_sdkver=<ver> --game=""<game exe path>"""
+    } elseif ($pinned -ne $ProjectSdk -and (Test-Path (Join-Path $sdkRoot $ProjectSdk))) {
+        # A note, not a FAIL. This pin IS installed and WILL build - it just will not build the
+        # same bytes as everybody else, which is the entire point of pinning. Deliberately
+        # non-fatal so somebody testing another SDK on purpose is not blocked by their own test.
+        Warn "SDK pinned to $pinned, but this project builds against $ProjectSdk (installed here)"
+        Warn "  reproducible builds want the project pin: xmake f --vs_sdkver=$ProjectSdk --game=""<game exe path>"""
+    } elseif ($pinned -ne $ProjectSdk) {
+        Warn "SDK pinned to $pinned; the project pin $ProjectSdk is NOT installed on this box"
     } else {
-        Ok "SDK pinned to $pinned and installed"
+        Ok "SDK pinned to $pinned (the project pin) and installed"
     }
 
     # 4. The game path survived the last reconfigure ('xmake f' with partial flags resets it).

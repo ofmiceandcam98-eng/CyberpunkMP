@@ -174,7 +174,9 @@ export PATH="$PATH:/c/Program Files/GitHub CLI"
 ```
 
 **Build** (from this workstation): `xmake build -j 4 Client` / `Server.Native`. Configure
-once: `xmake f -p windows -a x64 --vs_sdkver=10.0.22621.0`. Pins are load-bearing (SDK
+once: `xmake f -p windows -a x64 --vs_sdkver=10.0.22621.0`. That version is also
+`$ProjectSdk` in `tools/DoctorBuildEnv.ps1`, which now CHECKS it - change one and you change
+both, in the same commit. Pins are load-bearing (SDK
 10.0.22621, protobuf-cpp 29.3, pnpm 9) — see CONTRIBUTING.md.
 
 **Building from ANY linked worktree needs THREE extra things, and without them "it compiles"
