@@ -225,24 +225,49 @@ if ($verifyMode -ne $Mode) {
 # scripts. And put final.redscripts back to what the patch shipped, undoing CheckScripts.
 $removedBlob = $false
 $restoredBase = $false
+$noReference = $false
 
 $modded = Join-Path $cacheDir 'final.redscripts.modded'
 if (Test-Path $modded) { Remove-Item $modded -Force; $removedBlob = $true }
 
-$base = Join-Path $cacheDir 'final.redscripts'
-$bk   = Join-Path $cacheDir 'final.redscripts.bk'
-if ((Test-Path $base) -and (Test-Path $bk)) {
-    $hBase = (Get-FileHash $base -Algorithm MD5).Hash
-    $hBk   = (Get-FileHash $bk   -Algorithm MD5).Hash
-    if ($hBase -ne $hBk) {
-        Copy-Item $bk $base -Force
+#
+# The reference copy is OURS, not scc's .bk, because .bk is transient. scc parks the blob it
+# displaces there and then removes it once it is satisfied again - observed on 2026-12-30,
+# where a launch cleaned up the .bk that had existed since the 27th and logged no "not ours"
+# warning at all. Depending on it means the restore quietly stops working exactly when the
+# cache has been left alone long enough for scc to tidy up.
+#
+# So: keep a pristine copy next to the config backups, seeded from .bk the first time one is
+# seen. If neither exists there is nothing to restore from and that is said out loud rather
+# than passed over - the next launch regenerates .modded anyway, so it is a warning, not a
+# failure.
+$base     = Join-Path $cacheDir 'final.redscripts'
+$bk       = Join-Path $cacheDir 'final.redscripts.bk'
+$pristine = Join-Path $backupDir 'final.redscripts.pristine'
+
+if ((Test-Path $bk) -and -not (Test-Path $pristine)) {
+    Copy-Item $bk $pristine -Force   # first sighting: keep one before scc tidies it away
+}
+
+$reference = $null
+if (Test-Path $pristine)      { $reference = $pristine }
+elseif (Test-Path $bk)        { $reference = $bk }
+
+if ((Test-Path $base) -and $reference) {
+    $hBase = (Get-FileHash $base      -Algorithm MD5).Hash
+    $hRef  = (Get-FileHash $reference -Algorithm MD5).Hash
+    if ($hBase -ne $hRef) {
+        Copy-Item $reference $base -Force
         $after = (Get-FileHash $base -Algorithm MD5).Hash
-        if ($after -ne $hBk) {
-            Fail "could not restore r6/cache/final.redscripts from its .bk" $cacheDir `
-                 "copy final.redscripts.bk over final.redscripts by hand, then launch once"
+        if ($after -ne $hRef) {
+            Fail "could not restore r6/cache/final.redscripts from the pristine copy" `
+                 "reference $reference" `
+                 "copy it over r6\cache\final.redscripts by hand, then launch once"
         }
         $restoredBase = $true
     }
+} elseif (Test-Path $base) {
+    $noReference = $true
 }
 
 Write-Host ""
@@ -251,7 +276,8 @@ Write-Host "           $($target.Summary)"
 Write-Host "  ignored  $($verify -join ', ')" -ForegroundColor DarkGray
 Write-Host "  backup   $backup" -ForegroundColor DarkGray
 if ($removedBlob)  { Write-Host "  cache    removed final.redscripts.modded - the next launch rebuilds it" -ForegroundColor DarkGray }
-if ($restoredBase) { Write-Host "  cache    restored final.redscripts from .bk (CheckScripts had rewritten it)" -ForegroundColor DarkGray }
+if ($restoredBase) { Write-Host "  cache    restored final.redscripts from the pristine copy (CheckScripts had rewritten it)" -ForegroundColor DarkGray }
+if ($noReference)  { Write-Host "  cache    NO pristine copy of final.redscripts to compare against - cannot tell if CheckScripts left it dirty" -ForegroundColor Yellow }
 Write-Host ""
 Write-Host "  at the next launch expect: $($target.Expect)" -ForegroundColor DarkGray
 Write-Host "  check it in red4ext\logs\red4ext-<date>.log - the 'N plugin(s) loaded' line." -ForegroundColor DarkGray
